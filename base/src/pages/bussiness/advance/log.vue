@@ -9,10 +9,15 @@
         <div class="form"
              data-e2e="log-form">
           <div class="form-item">
-            <m-switch :label="$t('trans0462')"
+            <m-switch v-if="typeof enabled === 'boolean'"
+                      :label="$t('trans0462')"
                       data-e2e="log-enabled-switch"
                       v-model="enabled"
                       @change="updateEnabled"></m-switch>
+            <div v-else-if="enabled === null">
+              <span role="status">{{$t('trans0345')}}</span>
+              <button class="btn btn-small" @click="getSyslogEnabled">{{$t('trans0481')}}</button>
+            </div>
             <div class="btn-wrap"
                  v-if="enabled">
               <button class="btn btn-small"
@@ -36,7 +41,7 @@
 export default {
   data() {
     return {
-      enabled: false,
+      enabled: undefined,
       previousArray: [],
       increaseArray: [],
       scrollbarOption: {
@@ -65,30 +70,53 @@ export default {
       }
     },
     async updateEnabled() {
+      const enabled = this.enabled;
       this.$loading.open();
       try {
-        await this.$http.updateSyslogEnabled({ enabled: this.enabled });
-
-        if (!this.enabled) {
-          this.previousArray = [];
-          this.increaseArray = [];
-        } else {
-          await this.getSyslog();
+        const response = await this.$http.updateSyslogEnabled({ enabled }, { isReconnect: true });
+        const result = response?.data?.result;
+        if (response?.data?.error || (result !== true && result?.status !== true)) {
+          throw Error('Syslog update outcome unavailable');
         }
+        await this.showSyslogState(enabled);
       } catch (error) {
         console.error('An error occurred:', error);
+        await this.readSyslogEnabled();
       } finally {
         this.$loading.close();
       }
     },
-    getSyslog() {
-      this.$http.getSyslogEnabled().then(() => {
-        this.$http.getSysLog().then(res => {
-          const preArray = [...this.previousArray, ...this.increaseArray];
-          const nowStr = res.data;
-          this.getIncremental(preArray, nowStr);
-        });
-      });
+    async showSyslogState(enabled) {
+      this.enabled = enabled;
+      if (enabled === true) {
+        await this.getSyslog();
+      } else {
+        this.previousArray = [];
+        this.increaseArray = [];
+      }
+    },
+    async readSyslogEnabled() {
+      let enabled = null;
+      try {
+        const response = await this.$http.getSyslogEnabled(undefined, { isReconnect: true, hideToast: true });
+        const value = response?.data?.result?.enabled;
+        if (typeof value === 'boolean') enabled = value;
+      } catch (error) {
+        console.error('An error occurred:', error);
+      }
+      await this.showSyslogState(enabled);
+    },
+    async getSyslog() {
+      try {
+        const response = await this.$http.getSysLog();
+        if (response?.syslogDisabled) {
+          await this.showSyslogState(false);
+        } else if (this.enabled && typeof response?.data === 'string') {
+          this.getIncremental([...this.previousArray, ...this.increaseArray], response.data);
+        }
+      } catch (error) {
+        console.error('An error occurred:', error);
+      }
     },
     getIncremental(preArray, nowStr) {
       const nowArray = nowStr.split('\n').filter(n => n !== '');
@@ -122,20 +150,13 @@ export default {
         this.scrollTo(wrap, 0, offset);
       });
     },
-    getSyslogEnabled() {
+    async getSyslogEnabled() {
       this.$loading.open();
-      this.$http
-        .getSyslogEnabled()
-        .then(res => {
-          this.$loading.close();
-          this.enabled = res.data.result.enabled;
-          if (this.enabled) {
-            this.getSyslog();
-          }
-        })
-        .catch(() => {
-          this.$loading.close();
-        });
+      try {
+        await this.readSyslogEnabled();
+      } finally {
+        this.$loading.close();
+      }
     }
   }
 };

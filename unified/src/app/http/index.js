@@ -73,6 +73,27 @@ class UnifiedHttp extends Http {
     });
   }
 
+  async getSysLog() {
+    try {
+      return await axios.get(`/log.log?t=${Date.now()}`, {
+        transformResponse: [(data, headers) => {
+          if (headers['content-type']?.includes('application/json')) {
+            try { return JSON.parse(data); } catch { return data; }
+          }
+          return data;
+        }],
+        registerCancel: cancel => this.store.commit('pushToken', { cancelToken: cancel }),
+      });
+    } catch (error) {
+      const response = error.response;
+      if (response?.status === 403 && response.data?.error?.code === 'syslog_disabled') {
+        return { syslogDisabled: true };
+      }
+      this.exHandler(error);
+      throw error;
+    }
+  }
+
   async onResponse(response, options) {
     const { method } = options.data;
     const operation = response.data && response.data.async;

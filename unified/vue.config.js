@@ -65,6 +65,10 @@ module.exports = {
     },
   },
   chainWebpack: (config) => {
+    config.plugin('define').tap((args) => {
+      args[0].MERCKU_UNIFIED_WEB = 'true';
+      return args;
+    });
     config.resolve.alias
       .set('vue$', 'vue/dist/vue.esm.js')
       .set('@', resolve('src'))
