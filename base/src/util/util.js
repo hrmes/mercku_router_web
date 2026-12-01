@@ -7,6 +7,11 @@ const { IPv6, IPv4 } = CONSTANTS.IP;
 export const passwordRule = /^[a-zA-Z0-9\s!"#$%&'()*+,-./:;<=>?@[\\\]^_`{|}~`]{8,24}$/;
 export const ipReg = /^(?:(?:\d|[1-9]\d|1\d{2}|2[0-4]\d|25[0-5])\.){3}(?:\d|[1-9]\d|1\d{2}|2[0-4]\d|25[0-5])$/;
 export const ipRegWithCIDR = /^(?:(?:\d|[1-9]\d|1\d{2}|2[0-4]\d|25[0-5]).){3}(?:\d|[1-9]\d|1\d{2}|2[0-4]\d|25[0-5])?(?:\/(?:[0-9]|[1-2]\d|3[0-2]))?$/;
+// Port-forward source only. ipRegWithCIDR above is shared with WireGuard and
+// deliberately stays untouched: its dots are unescaped, the last octet is
+// optional and prefixes such as 033 are accepted. This one accepts exactly a
+// strict IPv4 or strict IPv4/CIDR (0..32, no leading zeros).
+export const ipRegStrictWithCIDR = /^(?:(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|[0-9])\.){3}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|[0-9])(?:\/(?:[0-9]|[12]\d|3[0-2]))?$/;
 export const ipv6Reg = /^((?=.*::)(?!.*::.+::)(::)?([\dA-F]{1,4}:(:|\b)|){5}|([\dA-F]{1,4}:){6})((([\dA-F]{1,4}((?!\3)::|:\b|$))|(?!\2\3)){2}|(((2[0-4]|1\d|[1-9])?\d|25[0-5])\.?\b){4})$/i;
 export const hostReg = /^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)*$/i;
 export const portReg = /^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]{1}|6553[0-5])$/;

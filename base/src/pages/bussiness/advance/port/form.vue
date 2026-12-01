@@ -102,7 +102,7 @@
   </div>
 </template>
 <script>
-import { ipReg, getStringByte, portReg } from 'base/util/util';
+import { ipReg, ipRegStrictWithCIDR, getStringByte, portReg } from 'base/util/util';
 
 export default {
   props: {
@@ -152,7 +152,7 @@ export default {
         ],
         remoteIp: [
           {
-            rule: value => (value ? ipReg.test(value) : value !== 0),
+            rule: value => (value ? ipRegStrictWithCIDR.test(value) : value !== 0),
             message: this.$t('trans0231')
           }
         ],

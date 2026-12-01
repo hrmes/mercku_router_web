@@ -46,7 +46,7 @@
   </div>
 </template>
 <script>
-import { portReg, isIP } from 'base/util/util';
+import { portReg, ipRegStrictWithCIDR } from 'base/util/util';
 
 export default {
   data() {
@@ -69,7 +69,7 @@ export default {
         ],
         allowed_ip: [
           {
-            rule: value => !value || (value && isIP(value)),
+            rule: value => !value.trim() || value.split(",").every(ip => ipRegStrictWithCIDR.test(ip.trim())),
             message: this.$t('trans0238')
           }
         ]
@@ -82,7 +82,7 @@ export default {
       this.wwa = {
         enabled: result.enabled,
         port: result.port,
-        allowed_ip: result.allowed_ip[0]
+        allowed_ip: (result.allowed_ip || []).join(", ")
       };
     });
   },
@@ -93,7 +93,7 @@ export default {
         const data = {
           ...this.wwa,
           port: Number(this.wwa.port),
-          allowed_ip: this.wwa.allowed_ip ? [this.wwa.allowed_ip] : []
+          allowed_ip: this.wwa.allowed_ip.trim() ? this.wwa.allowed_ip.split(",").map(ip => ip.trim()) : []
         };
         this.$http
           .updateWWA(data)
