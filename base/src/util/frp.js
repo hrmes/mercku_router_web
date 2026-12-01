@@ -1,8 +1,8 @@
 /**
  * FRP (STCP) helpers shared by the "FRP" advance-settings page.
  *
- * Save sends the complete proxy list. The optional `sk` field replaces the
- * saved secret only when the user enters a new one.
+ * Save always sends the complete configuration, including the server token and
+ * the STCP shared secret. The device requires both credentials for every write.
  */
 export const FRP_DEFAULT_WEB_PORT = 80;
 export const FRP_DEFAULT_SSH_PORT = 22;
@@ -105,7 +105,7 @@ export function buildFrpUpdateParams(config) {
     server_addr: next.server_addr,
     server_port: Number(next.server_port),
     token: next.token,
-    ...(next.sk.trim() ? { sk: next.sk } : {}),
+    sk: next.sk,
     proxies: next.proxies.map(proxy => ({ ...proxy, local_port: Number(proxy.local_port) })),
   };
 }

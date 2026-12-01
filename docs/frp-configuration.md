@@ -19,7 +19,7 @@ device's service. This forwards individual TCP services, not an entire LAN.
   "server_addr": "frps.example.com",
   "server_port": 7000,
   "token": "server-auth-token",
-  "hasSk": true,
+  "sk": "shared-stcp-secret",
   "proxies": [
     { "name": "office_web", "local_ip": "127.0.0.1", "local_port": 80 },
     { "name": "office_ssh", "local_ip": "192.168.1.30", "local_port": 22 },
@@ -33,28 +33,26 @@ device's service. This forwards individual TCP services, not an entire LAN.
 | `enabled` | Service enable state |
 | `server_addr` | `serverAddr`, hostname or IPv4, without scheme/path/port |
 | `server_port` | `serverPort`, integer 1–65535; default 7000 |
-| `token` | `auth.token`, optional according to server requirements |
-| `hasSk` | Read-only boolean indicating whether an SK is stored |
-| `sk` | Optional write-only replacement for every STCP proxy's `secretKey` |
+| `token` | `auth.token`; required, 1–1024 non-space printable ASCII characters, excluding `"` and `\` |
+| `sk` | Every STCP proxy's `secretKey`; required, 1–256 characters |
 | `proxies[].name` | Proxy `name`; corresponding visitor's `serverName` |
 | `proxies[].local_ip` | Proxy `localIP`; default 127.0.0.1 |
 | `proxies[].local_port` | Proxy `localPort`, integer 1–65535 |
 
-`router.frp.update` accepts the same configuration fields other than `hasSk`.
-It accepts an optional `sk` and preserves the stored SK when `sk` is omitted or
-blank. A supplied nonblank SK is stored even while disabled. When `enabled` is
-true, the device must reject the update without changing the stored state if
-there is no supplied or stored SK. Reads must omit `sk`. Router Web can derive
-the presence indicator from a legacy read containing `sk` and discards that
-value before populating the form. For deployment, the device firmware must
-implement the new update semantics.
+`router.frp.update` accepts the same fields. Every write replaces the whole
+configuration, so the form always submits all fields: `server_addr`, `token`
+and `sk` must be non-empty in both enabled and disabled states, and at least one
+proxy is required. The page prefills `token` and `sk` from `router.frp.get` and
+sends them back unchanged unless the user edits them. The device rejects a
+write with an empty credential, and FRPC cannot use an STCP proxy without a
+shared secret.
 
 Firmware must treat `proxies` as the authoritative replacement list: remove
 entries omitted by an update, preserve every provided entry and its name, and
 return the stored list on subsequent reads. Do not merge it with old Web/SSH
-defaults. `proxies: []` means an explicitly empty list and remains empty after
-reload. It can be saved while disabled. Enabling requires at least one proxy.
-The frontend does not impose an arbitrary proxy-count limit.
+defaults. An explicitly empty list stays empty on read, but Save is blocked
+until at least one proxy exists. The frontend does not impose an arbitrary
+proxy-count limit.
 
 Every row requires a name, valid local IPv4 address and valid port. New rows
 default to local IP 127.0.0.1, with blank name and port for the user to enter.
@@ -90,11 +88,12 @@ marked accordingly. If metadata fails, manual entry remains available.
 ## Application and failure behavior
 
 Save applies the full draft and the device uses `enabled` to start or stop
-`frpc`. The form requires an SK when enabling FRP for the first time. Users can
-save a disabled configuration without an SK, or set the SK ahead of enabling
-FRP. The SK field is blank on load and after a successful save. When an SK is
-already stored, the page indicates that leaving the field blank keeps it.
-Entering a replacement shows a reminder to update the visitor's SK.
+`frpc`. The token and SK are required regardless of the enable state; the page
+prefills both from the device and blocks Save while either is blank. There is no
+automatic key generation or rotation: the frontend never invents, clears or
+silently replaces the stored credentials. Changing the SK requires updating the
+visitor to use the same value. The server address, port and at least one proxy
+are validated before every write as well.
 
 The form and saved snapshot hold independent copies of every proxy. Failed
 writes restore the entire acknowledged list, including added/deleted/edited
@@ -102,9 +101,8 @@ rows. Validation errors retain the draft for correction. Controls are blocked
 until the initial read succeeds and while a request is pending.
 
 The visitor's `serverName` must match the corresponding STCP proxy `name`.
-The visitor's own `name` may differ. Changed names and list additions/removals
-show a reminder to save and update visitor configuration. Clipboard copying
-supports HTTP router pages with a selection fallback and reports failures.
+The visitor's own `name` may differ. Clipboard copying supports HTTP router
+pages with a selection fallback and reports failures.
 
 Firmware source is not in this repository. Frontend and offline-preview tests
 do not establish an actual device tunnel. Connection status is not displayed

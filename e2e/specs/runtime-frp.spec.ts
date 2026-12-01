@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const initialConfig = {
-  enabled: false, server_addr: 'frps.example.com', server_port: 7000, token: '', sk: 'preview-secret',
+  enabled: false, server_addr: 'frps.example.com', server_port: 7000, token: 'preview-token', sk: 'preview-secret',
   proxies: [
     { name: 'office_web', local_ip: '127.0.0.1', local_port: 80 },
     { name: 'office_ssh', local_ip: '192.168.1.30', local_port: 22 }
@@ -77,18 +77,15 @@ test.describe('FRP editable STCP proxy list', () => {
     expect(await page.evaluate(() => (window as Window & { frpCopied?: string }).frpCopied))
       .toBe('nas');
     await field(page, 2, 'name').fill('office_nas');
-    await expect(page.locator('[data-e2e="frp-name-warning"]')).toBeVisible();
     await save(page);
     await page.reload();
     await expect(field(page, 2, 'name')).toHaveValue('office_nas');
-    await expect(page.locator('[data-e2e="frp-name-warning"]')).toHaveCount(0);
     const config = await readConfig(page);
     expect(config.proxies[2]).toEqual({
       name: 'office_nas', local_ip: '192.168.1.50', local_port: 5000
     });
-    expect(config.hasSk).toBe(true);
-    expect(config).not.toHaveProperty('sk');
-    await expect(page.locator('[data-e2e="frp-sk-input"]')).toHaveValue('');
+    expect(config.sk).toBe('customer-shared-secret');
+    await expect(page.locator('[data-e2e="frp-sk-input"]')).toHaveValue('customer-shared-secret');
     await expect(page.locator('[data-e2e="global-loading"]')).not.toBeVisible();
     const card = await page.locator('[data-e2e="frp-form-card"]').boundingBox();
     expect(card!.width).toBeGreaterThan(1000);
@@ -141,29 +138,24 @@ test.describe('FRP editable STCP proxy list', () => {
     await save(page);
   });
 
-  test('keeps the SK across disable and re-enable and validates empty lists on Save', async ({ page }) => {
+  test('keeps the stored SK across disable and re-enable and blocks empty lists', async ({ page }) => {
     await page.locator('[data-e2e="frp-switch"] .mk-switch__inner').click();
-    expect(await save(page)).not.toHaveProperty('sk');
+    expect(await save(page)).toMatchObject({ enabled: true, sk: 'preview-secret' });
     await rows(page).nth(0).locator('[data-e2e="frp-proxy-remove"]').click();
     await rows(page).nth(0).locator('[data-e2e="frp-proxy-remove"]').click();
     await page.locator('[data-e2e="frp-submit"]').click();
     await expect(page.locator('.form-item-error')).toHaveCount(1);
     expect((await readConfig(page)).enabled).toBe(true);
-    await page.locator('[data-e2e="frp-switch"] .mk-switch__inner').click();
-    await expect(rows(page)).toHaveCount(0);
-    await expect(page.locator('[data-e2e="frp-sk-input"]')).toHaveValue('');
-    expect(await save(page)).not.toHaveProperty('sk');
     await page.reload();
-    await expect(rows(page)).toHaveCount(0);
-    expect(await readConfig(page)).toMatchObject({ enabled: false, hasSk: true, proxies: [] });
+    await expect(rows(page)).toHaveCount(2);
+    await expect(page.locator('[data-e2e="frp-sk-input"]')).toHaveValue('preview-secret');
     await page.locator('[data-e2e="frp-switch"] .mk-switch__inner').click();
-    await page.locator('[data-e2e="frp-submit"]').click();
-    await expect(page.locator('.form-item-error')).toHaveCount(1);
-    expect((await readConfig(page)).enabled).toBe(false);
-    await addNas(page);
-    await expect(rows(page)).toHaveCount(1);
-    expect(await save(page)).not.toHaveProperty('sk');
-    expect(await readConfig(page)).toMatchObject({ enabled: true, hasSk: true });
+    expect(await save(page)).toMatchObject({ enabled: false, sk: 'preview-secret' });
+    await page.reload();
+    await expect(page.locator('[data-e2e="frp-sk-input"]')).toHaveValue('preview-secret');
+    expect(await readConfig(page)).toMatchObject({ enabled: false, sk: 'preview-secret' });
+    await page.locator('[data-e2e="frp-switch"] .mk-switch__inner').click();
+    expect(await save(page)).toMatchObject({ enabled: true, sk: 'preview-secret' });
   });
 
   test('migrates legacy Web and SSH settings and saves them as a list', async ({ page }) => {

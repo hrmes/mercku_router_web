@@ -19,17 +19,17 @@
                           :disabled="!ready || busy"
                           v-model="frp.enabled"></m-switch>
               </m-form-item>
-              <p v-if="frp.enabled !== saved.enabled" class="frp-tips">{{$t('trans1290')}}</p>
               <p class="frp-tips">{{$t('trans1258')}}</p>
               <div class="frp-connection-grid">
                 <section class="frp-server">
                   <h2 class="frp-section">{{$t('trans1259')}}</h2>
                   <div class="frp-server-endpoint">
-                    <m-form-item :key="`server-addr-${frp.enabled}`" prop="server_addr">
+                    <m-form-item prop="server_addr">
                       <m-input :label="$t('trans1260')"
                                data-e2e="frp-server-addr-input"
                                :disabled="!ready || busy"
                                v-model="frp.server_addr"
+                               maxlength="253"
                                placeholder="frps.example.com"></m-input>
                     </m-form-item>
                     <m-form-item prop="server_port">
@@ -40,33 +40,29 @@
                                placeholder="7000"></m-input>
                     </m-form-item>
                   </div>
-                  <m-form-item>
+                  <m-form-item prop="token">
                     <m-input :label="$t('trans1262')"
                              data-e2e="frp-token-input"
                              type="password"
                              :disabled="!ready || busy"
                              v-model="frp.token"
-                             :placeholder="$t('trans1267')"></m-input>
+                             maxlength="1024"
+                             :placeholder="$t('trans0321')"></m-input>
                   </m-form-item>
                 </section>
                 <section class="frp-access">
                   <h2 class="frp-section">{{$t('trans1263')}}</h2>
-                  <m-form-item :key="`sk-${frp.enabled}`" prop="sk" :error-msg-is-static="true">
+                  <m-form-item prop="sk" :error-msg-is-static="true">
                     <m-input :label="$t('trans1254')"
                              data-e2e="frp-sk-input"
                              type="password"
                              :disabled="!ready || busy"
                              v-model="frp.sk"
-                             :placeholder="$t('trans0321')"
-                             :aria-describedby="skHint ? 'frp-sk-hint' : null"></m-input>
+                             maxlength="256"
+                             :placeholder="$t('trans0321')"></m-input>
                   </m-form-item>
-                  <p v-if="skHint" id="frp-sk-hint" class="frp-tips">{{$t(skHint)}}</p>
-                  <p class="frp-tips">{{$t('trans1271')}}</p>
                 </section>
               </div>
-              <p v-if="proxyNamesChanged"
-                 class="frp-tips frp-name-warning"
-                 data-e2e="frp-name-warning">{{$t('trans1272')}}</p>
               <div class="frp-proxies-header">
                 <h2 class="frp-section">{{$t('trans1278')}}</h2>
                 <button type="button"
@@ -79,7 +75,7 @@
                   {{$t('trans1279')}}
                 </button>
               </div>
-              <m-form-item :key="`proxies-${frp.enabled}`" prop="proxies" class="frp-list-state">
+              <m-form-item prop="proxies" class="frp-list-state">
                 <p v-if="!frp.proxies.length" class="frp-tips">{{$t('trans1284')}}</p>
               </m-form-item>
               <div v-for="(proxy, index) in frp.proxies"
@@ -184,44 +180,32 @@ export default {
     return {
       ready: false,
       busy: false,
-      savedHasSk: false,
       nextProxyKey: initial.proxies.length,
       portRules,
       ipRules,
       frp: cloneFrpConfig(initial),
-      // Last configuration acknowledged by the device, excluding the SK.
+      // Last configuration acknowledged by the device.
       saved: cloneFrpConfig(initial),
       frpRules: {
         server_addr: [
-          { rule: value => !this.frp.enabled || !!value.trim(), message: this.$t('trans0232') },
-          { rule: value => !value || isValidFrpServer(value), message: this.$t('trans1268') }
+          { rule: value => !!value.trim(), message: this.$t('trans0232') },
+          { rule: value => !value.trim() || isValidFrpServer(value), message: this.$t('trans1268') }
         ],
         server_port: portRules,
+        token: [
+          { rule: value => !!value.trim(), message: this.$t('trans0232') }
+        ],
         sk: [
-          {
-            rule: value => !this.frp.enabled || this.savedHasSk || !!value.trim(),
-            message: this.$t('trans1286')
-          }
+          { rule: value => !!value.trim(), message: this.$t('trans0232') }
         ],
         proxies: [
-          { rule: value => !this.frp.enabled || value.length > 0, message: this.$t('trans1285') }
+          { rule: value => value.length > 0, message: this.$t('trans1285') }
         ]
       }
     };
   },
   mounted() {
     this.getFrp();
-  },
-  computed: {
-    skHint() {
-      if (!this.ready) return null;
-      if (this.savedHasSk) return this.frp.sk.trim() ? 'trans1288' : 'trans1287';
-      return !this.frp.enabled && !this.frp.sk.trim() ? 'trans1289' : null;
-    },
-    proxyNamesChanged() {
-      return JSON.stringify(this.frp.proxies.map(proxy => proxy.name.trim())) !==
-        JSON.stringify(this.saved.proxies.map(proxy => proxy.name.trim()));
-    }
   },
   methods: {
     validProxyName: isValidFrpProxyName,
@@ -297,8 +281,6 @@ export default {
         .then(res => {
           const raw = res && res.data && res.data.result;
           const config = this.withProxyKeys(normalizeFrpConfig(raw));
-          this.savedHasSk = raw && typeof raw.hasSk === 'boolean' ? raw.hasSk : !!config.sk.trim();
-          config.sk = '';
           this.saved = cloneFrpConfig(config);
           return this.suggestProxyNames(config, !raw || !Array.isArray(raw.proxies)).then(form => {
             this.frp = cloneFrpConfig(form);
@@ -322,8 +304,7 @@ export default {
       return this.$http
         .updateFRP(params)
         .then(() => {
-          const applied = this.withProxyKeys(normalizeFrpConfig({ ...params, sk: '' }));
-          if (params.sk) this.savedHasSk = true;
+          const applied = this.withProxyKeys(normalizeFrpConfig(params));
           this.frp = cloneFrpConfig(applied);
           this.saved = cloneFrpConfig(applied);
           this.$toast(this.$t('trans0040'), 2000, 'success');
@@ -498,9 +479,6 @@ export default {
     height: 48px;
     background: none;
     box-shadow: none;
-  }
-  .frp-name-warning {
-    color: var(--input_error_text-color);
   }
   .frp-target {
     display: contents;

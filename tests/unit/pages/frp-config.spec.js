@@ -18,7 +18,7 @@ function sampleConfig(enabled = false) {
     server_addr: 'frps.example.com',
     server_port: 7000,
     token: 'server-token',
-    hasSk: enabled,
+    sk: 'server-key',
     proxies: [
       { name: 'office_web', local_ip: '192.168.1.20', local_port: 80 },
       { name: 'office_ssh', local_ip: '192.168.1.30', local_port: 22 }
@@ -31,7 +31,6 @@ function createPageContext(config = sampleConfig(), overrides = {}) {
   const context = {
     ...frpPage.data.call({ $t: key => key }),
     ready: true,
-    savedHasSk: config.hasSk === true,
     $refs: { frp: { validate: () => true } },
     $nextTick: callback => callback(),
     $loading: { open() {}, close() {} },
@@ -184,12 +183,11 @@ describe('FRP list configuration helpers', () => {
     expect(createFrpProxyNames()).to.deep.equal({ web_name: '', ssh_name: '' });
   });
 
-  it('sends a supplied SK even when disabled, and omits blank keys in either state', () => {
+  it('always sends the complete credentials in either state', () => {
     [true, false].forEach(enabled => {
-      const config = { ...sampleConfig(enabled), sk: ' supplied-SK ' };
-      expect(buildFrpUpdateParams(config).sk).to.equal(config.sk);
-      expect(buildFrpUpdateParams({ ...config, sk: '' })).to.not.have.property('sk');
-      expect(buildFrpUpdateParams({ ...config, sk: '  ' })).to.not.have.property('sk');
+      const wire = buildFrpUpdateParams({ ...sampleConfig(enabled), sk: ' supplied-SK ' });
+      expect(wire).to.include({ token: 'server-token', sk: ' supplied-SK ' });
+      expect(wire.server_addr).to.equal('frps.example.com');
     });
   });
 });
@@ -206,7 +204,6 @@ describe('FRP editable proxy list behavior', () => {
     context.removeProxy(1);
     expect(context.saved).to.deep.equal(saved);
     expect(context.calls).to.have.lengthOf(0);
-    expect(frpPage.computed.proxyNamesChanged.call(context)).to.equal(true);
   });
 
   it('keeps row keys unique after deleting a middle row and adding another', () => {
@@ -309,14 +306,12 @@ describe('FRP editable proxy list behavior', () => {
     });
     expect(await context.save()).to.equal(true);
     expect(context.calls[0].proxies[2].local_port).to.equal(5000);
-    context.$http.getFRP = () => Promise.resolve({
-      data: { result: { ...context.calls[0], hasSk: true } }
-    });
+    expect(context.calls[0].sk).to.equal('server-key');
+    context.$http.getFRP = () => Promise.resolve({ data: { result: context.calls[0] } });
     await context.getFrp();
     expect(context.frp.proxies[2].name).to.equal('nas');
-    expect(context.frp.sk).to.equal('');
-    expect(context.savedHasSk).to.equal(true);
-    expect(frpPage.computed.proxyNamesChanged.call(context)).to.equal(false);
+    expect(context.frp.sk).to.equal('server-key');
+    expect(context.saved.sk).to.equal('server-key');
   });
 
   it('restores all rows and nested fields when saving edits/deletions/additions fails', async () => {
@@ -343,49 +338,36 @@ describe('FRP editable proxy list behavior', () => {
     expect(context.calls).to.have.lengthOf(0);
   });
 
-  it('recognizes a legacy SK without retaining it in the form or resending it', async () => {
-    const context = createPageContext({ ...sampleConfig(true), hasSk: undefined, sk: 'LEGACY' });
+  it('prefills the stored SK and sends it back unchanged', async () => {
+    const context = createPageContext({ ...sampleConfig(true), sk: 'LEGACY' });
     expect(await context.getFrp()).to.equal(true);
-    expect(context.savedHasSk).to.equal(true);
-    expect(context.frp.sk).to.equal('');
-    expect(context.saved.sk).to.equal('');
+    expect(context.frp.sk).to.equal('LEGACY');
+    expect(context.saved.sk).to.equal('LEGACY');
     expect(await context.save()).to.equal(true);
-    expect(context.calls[0]).to.not.have.property('sk');
+    expect(context.calls[0].sk).to.equal('LEGACY');
   });
 });
 
 describe('FRP proxy list form integration', () => {
-  it('saves disabled without an SK, then requires a manual SK on first enable', async () => {
+  it('blocks Save while the token or SK is blank and keeps entered values', async () => {
     const { wrapper, calls } = mountPage();
     try {
       await flush();
-      expect(wrapper.find('#frp-sk-hint').text()).to.equal('trans1289');
-      expect(await wrapper.vm.save()).to.equal(true);
-      expect(calls[0]).to.include({ enabled: false });
-      expect(calls[0]).to.not.have.property('sk');
-      await wrapper.find('.mk-switch__inner').trigger('click');
-      expect(wrapper.vm.frp.enabled).to.equal(true);
-      expect(calls).to.have.lengthOf(1);
-      const secret = () => wrapper.find('[data-e2e="frp-sk-input"]');
-      await secret().setValue('   ');
+      expect(wrapper.find('[data-e2e="frp-token-input"]').element.value).to.equal('server-token');
+      expect(wrapper.find('[data-e2e="frp-sk-input"]').element.value).to.equal('server-key');
+      wrapper.vm.frp.token = '';
+      wrapper.vm.frp.sk = '   ';
       expect(await wrapper.vm.save()).to.equal(false);
-      expect(calls).to.have.lengthOf(1);
-      await wrapper.vm.$nextTick();
-      expect(wrapper.find('.form-item-error .error-message').text()).to.equal('trans1286');
-      await wrapper.find('.mk-switch__inner').trigger('click');
-      expect(wrapper.find('.form-item-error').exists()).to.equal(false);
-      expect(wrapper.find('#frp-sk-hint').text()).to.equal('trans1289');
-      await wrapper.find('.mk-switch__inner').trigger('click');
-      expect(calls).to.have.lengthOf(1);
-      await secret().setValue('manual-key');
+      expect(calls).to.have.lengthOf(0);
+      expect(wrapper.vm.frp.sk).to.equal('   ');
+      wrapper.vm.frp.token = 'server-token';
+      wrapper.vm.frp.sk = 'manual-key';
       expect(await wrapper.vm.save()).to.equal(true);
-      expect(calls[1]).to.include({ enabled: true, sk: 'manual-key' });
-      expect(secret().element.value).to.equal('');
-      expect(wrapper.find('#frp-sk-hint').text()).to.equal('trans1287');
+      expect(calls[0]).to.include({ enabled: false, token: 'server-token', sk: 'manual-key' });
     } finally { wrapper.destroy(); }
   });
 
-  it('retains an existing SK when toggling, then only sends an explicitly entered replacement', async () => {
+  it('keeps the prefilled SK across toggles and sends explicit replacements', async () => {
     const { wrapper, calls } = mountPage(sampleConfig(true));
     try {
       await flush();
@@ -396,18 +378,15 @@ describe('FRP proxy list form integration', () => {
       expect(port.element.value).to.equal('8443');
       expect(calls).to.have.lengthOf(0);
       expect(await wrapper.vm.save()).to.equal(true);
-      expect(calls[0].enabled).to.equal(false);
+      expect(calls[0]).to.include({ enabled: false, sk: 'server-key' });
       expect(calls[0].proxies[0].local_port).to.equal(8443);
-      expect(calls[0]).to.not.have.property('sk');
       await toggle.trigger('click');
       expect(await wrapper.vm.save()).to.equal(true);
-      expect(calls[1].enabled).to.equal(true);
-      expect(calls[1]).to.not.have.property('sk');
+      expect(calls[1]).to.include({ enabled: true, sk: 'server-key' });
       await wrapper.find('[data-e2e="frp-sk-input"]').setValue('new-key');
-      expect(wrapper.find('#frp-sk-hint').text()).to.equal('trans1288');
       expect(await wrapper.vm.save()).to.equal(true);
       expect(calls[2].sk).to.equal('new-key');
-      expect(wrapper.vm.saved.sk).to.equal('');
+      expect(wrapper.vm.saved.sk).to.equal('new-key');
     } finally { wrapper.destroy(); }
   });
 
@@ -491,18 +470,15 @@ describe('FRP proxy list form integration', () => {
     } finally { wrapper.destroy(); }
   });
 
-  it('allows an empty disabled list but prevents enabling without a proxy', async () => {
+  it('blocks saving an empty proxy list in either state', async () => {
     const { wrapper, calls } = mountPage({ ...sampleConfig(), proxies: [] });
     try {
       await flush();
-      wrapper.vm.frp.enabled = true;
-      wrapper.vm.frp.sk = 'manual-key';
       expect(await wrapper.vm.save()).to.equal(false);
       expect(calls).to.have.lengthOf(0);
-      expect(wrapper.vm.frp.enabled).to.equal(true);
-      wrapper.vm.frp.enabled = false;
-      expect(await wrapper.vm.save()).to.equal(true);
-      expect(calls[0].proxies).to.deep.equal([]);
+      wrapper.vm.frp.enabled = true;
+      expect(await wrapper.vm.save()).to.equal(false);
+      expect(calls).to.have.lengthOf(0);
     } finally { wrapper.destroy(); }
   });
 
@@ -522,23 +498,22 @@ describe('FRP proxy list form integration', () => {
 });
 
 describe('offline FRP list fixtures', () => {
-  it('persists lists and SK presence across service states without returning the key', () => {
+  it('persists the complete configuration across service states', () => {
     const original = getMockResult('router.frp.get');
     try {
       const config = { ...sampleConfig(), sk: 'preview-secret' };
-      expect(getMockResult('router.frp.update', { ...config, enabled: true, sk: ' ' })).to.equal(undefined);
+      expect(getMockResult('router.frp.update', { ...config, enabled: true, sk: '' })).to.equal(undefined);
       expect(getMockResult('router.frp.get')).to.deep.equal(original);
       config.proxies.push({ name: 'nas', local_ip: '192.168.1.50', local_port: 5000 });
       getMockResult('router.frp.update', config);
       const read = getMockResult('router.frp.get');
-      expect(read).to.deep.equal({ ...sampleConfig(), hasSk: true, proxies: config.proxies });
+      expect(read).to.deep.equal({ ...sampleConfig(), sk: 'preview-secret', proxies: config.proxies });
       read.proxies[0].name = 'mutated';
       expect(getMockResult('router.frp.get').proxies[0].name).to.equal('office_web');
-      getMockResult('router.frp.update', { ...sampleConfig(true), sk: ' ' });
-      expect(getMockResult('router.frp.get')).to.include({ enabled: true, hasSk: true });
-      getMockResult('router.frp.update', { ...sampleConfig(), proxies: [] });
-      expect(getMockResult('router.frp.get').proxies).to.deep.equal([]);
-      expect(getMockResult('router.frp.get')).to.include({ enabled: false, hasSk: true });
-    } finally { getMockResult('router.frp.update', original); }
+      getMockResult('router.frp.update', sampleConfig(true));
+      expect(getMockResult('router.frp.get')).to.include({ enabled: true, sk: 'server-key' });
+      expect(getMockResult('router.frp.update', { ...sampleConfig(), proxies: [] })).to.equal(undefined);
+      expect(getMockResult('router.frp.get')).to.include({ enabled: true, sk: 'server-key' });
+    } finally { getMockResult('router.frp.update', sampleConfig()); }
   });
 });

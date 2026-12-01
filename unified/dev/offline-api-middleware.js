@@ -178,7 +178,7 @@ const previewModeState = {
   apclient: null,
 };
 
-// Keep the configured SK in preview state; reads expose only its presence.
+// Mirror the device contract: every update carries the complete credentials.
 const previewFrpState = {
   enabled: false,
   server_addr: '',
@@ -192,22 +192,21 @@ const previewFrpState = {
 };
 
 function updatePreviewFrp(params = {}) {
-  const enabled = params.enabled === true || params.enabled === 1 || params.enabled === '1';
-  const sk = typeof params.sk === 'string' && params.sk.trim() ? params.sk : previewFrpState.sk;
-  if (enabled && !sk) return false;
-  previewFrpState.enabled = enabled;
+  const serverAddr = typeof params.server_addr === 'string' ? params.server_addr : '';
+  const token = typeof params.token === 'string' ? params.token : '';
+  const sk = typeof params.sk === 'string' ? params.sk : '';
+  const proxies = Array.isArray(params.proxies) ? params.proxies.map(proxy => ({
+    name: String(proxy.name || ''),
+    local_ip: String(proxy.local_ip || '127.0.0.1'),
+    local_port: Number(proxy.local_port)
+  })) : [];
+  if (!serverAddr || !token || !sk || !proxies.length) return false;
+  previewFrpState.enabled = params.enabled === true || params.enabled === 1 || params.enabled === '1';
+  previewFrpState.server_addr = serverAddr;
+  previewFrpState.token = token;
   previewFrpState.sk = sk;
-  ['server_addr', 'token'].forEach(key => {
-    if (typeof params[key] === 'string') previewFrpState[key] = params[key];
-  });
   if (Number(params.server_port)) previewFrpState.server_port = Number(params.server_port);
-  if (Array.isArray(params.proxies)) {
-    previewFrpState.proxies = params.proxies.map(proxy => ({
-      name: String(proxy.name || ''),
-      local_ip: String(proxy.local_ip || '127.0.0.1'),
-      local_port: Number(proxy.local_port)
-    }));
-  }
+  previewFrpState.proxies = proxies;
   return true;
 }
 
@@ -244,8 +243,7 @@ function getMockResult(method, params) {
     return {};
   }
   if (method === 'router.frp.get') {
-    const { sk, proxies, ...config } = previewFrpState;
-    return { ...config, hasSk: !!sk, proxies: proxies.map(proxy => ({ ...proxy })) };
+    return { ...previewFrpState, proxies: previewFrpState.proxies.map(proxy => ({ ...proxy })) };
   }
   if (method === 'router.frp.update') {
     return updatePreviewFrp(params) ? {} : undefined;
@@ -260,7 +258,7 @@ function sendResult(res, result) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Mercku-Offline-Preview', '1');
-  res.end(JSON.stringify(result === undefined ? { error: { code: 'trans1286' } } : { result }));
+  res.end(JSON.stringify(result === undefined ? { error: { code: 'trans0232' } } : { result }));
 }
 
 function serveOfflineApi(req, res, next) {
