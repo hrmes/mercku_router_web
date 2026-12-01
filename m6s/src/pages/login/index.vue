@@ -138,7 +138,7 @@ export default {
             this.loading = false;
             return;
           }
-          this.$http.login({ password: '' }).then(() => {
+          return this.$http.login({ password: '' }).then(() => {
             this.towlan();
           });
         } else {
