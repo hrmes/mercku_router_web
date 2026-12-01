@@ -256,7 +256,8 @@ export default {
       },
       pageStatus: '',
       nodes: [],
-      addTimeout: 90,
+      // MT7981 opens a 120s registrar window and allows up to 60s for confirmation.
+      addTimeout: 186,
       showHelpDialog: false,
       showTipsDialog: false,
       showWirelessMeshTipsDialog: false,
@@ -380,7 +381,7 @@ export default {
                 </div>
               `;
         this.$loading.open({ template });
-        // 超时90秒，间隔3秒
+        // 每 3 秒查询一次，覆盖 Controller 确认截止后的最后一次读回。
         let timeout = this.addTimeout;
         if (this.checkTimer) {
           return;
