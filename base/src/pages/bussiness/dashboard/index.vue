@@ -123,7 +123,7 @@
             <div v-if="isWirelessBridge"
                  class="uplink-summary">
               <span>{{repeaterText('uplinkWifi')}}</span>
-              <strong>{{uplinkAp.ssid || '-'}}</strong>
+              <strong style="white-space: pre-wrap">{{uplinkAp.ssid || '-'}}</strong>
             </div>
             <div v-else-if="!isRouter"
                  class="bridge-mode-tip">

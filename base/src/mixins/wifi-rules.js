@@ -1,5 +1,6 @@
 import {
-  getStringByte,
+  isValidSsidText,
+  isValidSsidLength,
   isValidPassword,
   isFieldHasComma,
   isFieldHasSpaces,
@@ -11,43 +12,10 @@ import { Models } from '../util/constant';
 export default {
   methods: {
     getAdvanceSSIDRule() {
-      const { id } = process.env.MODEL_CONFIG || {};
-      switch (id) {
-        case Models.M6:
-          return [
-            {
-              rule: value => !/^\s*$/g.test(value.trim()),
-              message: this.$t('trans0237')
-            },
-            {
-              rule: value => getStringByte(value.trim()) <= 20,
-              message: this.$t('trans0261')
-            },
-            {
-              rule: value => isFieldHasComma(value),
-              message: this.$t('trans0451')
-            }
-          ];
-        default:
-          return [
-            {
-              rule: value => !/^\s*$/g.test(value.trim()),
-              message: this.$t('trans0237')
-            },
-            {
-              rule: value => getStringByte(value.trim()) <= 20,
-              message: this.$t('trans0261')
-            },
-            {
-              rule: value => isFieldHasComma(value),
-              message: this.$t('trans0451')
-            },
-            {
-              rule: value => isFieldHasSpaces(value),
-              message: this.$t('trans1021')
-            }
-          ];
-      }
+      return [
+        { rule: isValidSsidText, message: this.$t('trans0237') },
+        { rule: isValidSsidLength, message: this.$t('trans0261') }
+      ];
     },
     // runtimeModelId 可显式传入覆盖；未传时回退 MODEL_CONFIG。
     // 注意 vue-cli 的 DefinePlugin 会把整个 process.env 静态替换为

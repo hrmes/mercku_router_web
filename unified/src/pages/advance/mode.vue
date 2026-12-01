@@ -34,7 +34,7 @@
             <div class="info-list">
               <div>
                 <span>{{ text('networkName') }}</span>
-                <strong>{{ currentAp.ssid || '-' }}</strong>
+                <strong class="network-name">{{ currentAp.ssid || '-' }}</strong>
               </div>
               <div>
                 <span>{{ $t('trans0111') }}</span>
@@ -528,7 +528,7 @@ export default {
     normalizeAccessPoints(items) {
       const seen = {};
       return items
-        .filter(item => item && item.bssid && String(item.ssid || '').trim())
+        .filter(item => item && item.bssid && typeof item.ssid === 'string' && item.ssid !== '')
         .filter((item) => {
           const key = `${String(item.bssid).toLowerCase()}-${item.band}`;
           if (seen[key]) return false;
@@ -648,6 +648,7 @@ export default {
   grid-template-columns: minmax(320px, 360px) minmax(320px, 360px);
   align-items: stretch;
 }
+.mode-grid.connected ::v-deep .radio-group-container .des { white-space: pre-wrap; }
 .card { padding: 22px; }
 .card-title {
   display: flex;
@@ -748,7 +749,8 @@ export default {
 .network-row:last-child { border-bottom: 0; }
 .network-row:hover, .network-row.selected { background: var(--select_item_hover-bgc); }
 .network-row.selected { box-shadow: inset 3px 0 var(--primary-color); }
-.network-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.network-name {
+  white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .network-meta { gap: 10px; }
 .network-meta small {
   padding: 3px 8px;

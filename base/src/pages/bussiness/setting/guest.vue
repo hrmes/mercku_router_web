@@ -124,17 +124,13 @@
                         : $t('trans0923')
                       }}:
                     </label>
-                    <span class="value"
-                          :title="guest.bands[Bands.b24g].ssid">
-                      {{guest.bands[Bands.b24g].ssid}}
-                    </span>
+                    <span class="value" style="white-space: pre-wrap"
+                          :title="guest.bands[Bands.b24g].ssid">{{guest.bands[Bands.b24g].ssid}}</span>
                   </p>
                   <p v-if="!guest.smart_connect">
                     <label class="title with-colon">{{$t('trans0924')}}:</label>
-                    <span class="value"
-                          :title="guest.bands[Bands.b5g].ssid">
-                      {{guest.bands[Bands.b5g].ssid}}
-                    </span>
+                    <span class="value" style="white-space: pre-wrap"
+                          :title="guest.bands[Bands.b5g].ssid">{{guest.bands[Bands.b5g].ssid}}</span>
                   </p>
                 </div>
                 <div class="remaining-time">
@@ -238,7 +234,7 @@ export default {
   },
   computed: {
     ssid_5g() {
-      return `${this.form.b24g.ssid?.trim()}_5G`;
+      return `${this.form.b24g.ssid}_5G`;
     },
     hasStatus() {
       return this.setupAndStart;
@@ -254,14 +250,14 @@ export default {
           smart_connect: this.form.smart_connect,
           bands: {
             '2.4G': {
-              ssid: this.form.b24g.ssid?.trim(),
+              ssid: this.form.b24g.ssid,
               password: this.form.b24g.password,
               encrypt: this.form.b24g.encrypt
             },
             '5G': {
               ssid: this.form.smart_connect
-                ? this.form.b24g.ssid?.trim()
-                : this.form.b5g.ssid?.trim(),
+                ? this.form.b24g.ssid
+                : this.form.b5g.ssid,
               password: this.form.smart_connect
                 ? this.form.b24g.password
                 : this.form.b5g.password,
@@ -469,7 +465,7 @@ export default {
         this.form.b5g = this.form.b24g;
       }
       console.log(this.form);
-      if (!this.form.smart_connect && this.form.b24g.ssid.trim() === this.form.b5g.ssid.trim()) {
+      if (!this.form.smart_connect && this.form.b24g.ssid === this.form.b5g.ssid) {
         this.$toast(this.$t('trans0660'), 3000, 'error');
         return;
       }

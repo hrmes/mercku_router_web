@@ -142,7 +142,8 @@
 import { Bands } from 'base/util/constant';
 import { WlanImg } from 'base/assets/images/base64-img/img.js';
 import {
-  getStringByte,
+  isValidSsidText,
+  isValidSsidLength,
   isValidPassword,
   isFieldHasComma
 } from 'base/util/util';
@@ -171,15 +172,11 @@ export default {
       wifiFormRules: {
         ssid24g: [
           {
-            rule: value => !/^\s*$/g.test(value),
+            rule: isValidSsidText,
             message: this.$t('trans0232')
           },
           {
-            rule: value => isFieldHasComma(value),
-            message: this.$t('trans0451')
-          },
-          {
-            rule: value => getStringByte(value) <= 20,
+            rule: isValidSsidLength,
             message: this.$t('trans0261')
           },
           {
@@ -203,15 +200,11 @@ export default {
         ],
         ssid5g: [
           {
-            rule: value => !/^\s*$/g.test(value),
+            rule: isValidSsidText,
             message: this.$t('trans0232')
           },
           {
-            rule: value => isFieldHasComma(value),
-            message: this.$t('trans0451')
-          },
-          {
-            rule: value => getStringByte(value) <= 20,
+            rule: isValidSsidLength,
             message: this.$t('trans0261')
           },
           {

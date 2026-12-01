@@ -191,7 +191,8 @@
 </template>
 <script>
 import {
-  getStringByte,
+  isValidSsidText,
+  isValidSsidLength,
   isValidPassword,
   isFieldHasComma,
 } from 'base/util/util';
@@ -231,15 +232,11 @@ export default {
       rules: {
         'b24g.ssid': [
           {
-            rule: value => !/^\s*$/g.test(value),
+            rule: isValidSsidText,
             message: this.$t('trans0232')
           },
           {
-            rule: value => isFieldHasComma(value),
-            message: this.$t('trans0451')
-          },
-          {
-            rule: value => getStringByte(value) <= 20,
+            rule: isValidSsidLength,
             message: this.$t('trans0261')
           },
           {
@@ -263,15 +260,11 @@ export default {
         ],
         'b5g.ssid': [
           {
-            rule: value => !/^\s*$/g.test(value),
+            rule: isValidSsidText,
             message: this.$t('trans0232')
           },
           {
-            rule: value => isFieldHasComma(value),
-            message: this.$t('trans0451')
-          },
-          {
-            rule: value => getStringByte(value) <= 20,
+            rule: isValidSsidLength,
             message: this.$t('trans0261')
           },
           {

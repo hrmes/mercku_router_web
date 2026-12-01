@@ -102,7 +102,7 @@
             <div class="info__row">
               <div v-if="!wifiForm.smart_connect"
                    class="info__title">{{$t('trans0923')}}:</div>
-              <div class="info__value">{{wifiForm.ssid24g}}</div>
+              <div class="info__value" style="white-space: pre-wrap">{{wifiForm.ssid24g}}</div>
             </div>
             <div class="info__row">
               <div class="info__title">{{$t('trans0172')}}:</div>
@@ -115,7 +115,7 @@
           <div class="info">
             <div class="info__row">
               <div class="info__title">{{$t('trans0924')}}:</div>
-              <div class="info__value">{{wifiForm.ssid5g}}</div>
+              <div class="info__value" style="white-space: pre-wrap">{{wifiForm.ssid5g}}</div>
             </div>
             <div class="info__row">
               <div class="info__title">{{$t('trans0172')}}:</div>
@@ -129,7 +129,7 @@
 </template>
 <script>
 import { Bands } from 'base/util/constant';
-import { getStringByte, isValidPassword, isFieldHasComma } from 'base/util/util';
+import { isValidSsidText, isValidSsidLength, isValidPassword, isFieldHasComma } from 'base/util/util';
 
 export function resolveRegionCatalogue(locale, defaultLocale, loadCatalogue) {
   const locales = [locale, defaultLocale, 'en-US']
@@ -209,16 +209,12 @@ export default {
         ],
         ssid24g: [
           {
-            rule: value => !/^\s*$/g.test(value),
+            rule: isValidSsidText,
             message: this.$t('trans0237')
           },
           {
-            rule: value => getStringByte(value) <= 20,
+            rule: isValidSsidLength,
             message: this.$t('trans0261')
-          },
-          {
-            rule: value => isFieldHasComma(value),
-            message: this.$t('trans0451')
           }
         ],
         password24g: [
@@ -233,16 +229,12 @@ export default {
         ],
         ssid5g: [
           {
-            rule: value => !/^\s*$/g.test(value),
+            rule: isValidSsidText,
             message: this.$t('trans0237')
           },
           {
-            rule: value => getStringByte(value) <= 20,
+            rule: isValidSsidLength,
             message: this.$t('trans0261')
-          },
-          {
-            rule: value => isFieldHasComma(value),
-            message: this.$t('trans0451')
           },
           {
             rule: () => this.validateSsid5G(),

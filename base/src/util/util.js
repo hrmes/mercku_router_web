@@ -284,6 +284,12 @@ export const getStringByte = str => {
   return total;
 };
 
+export const isValidSsidText = value => typeof value === 'string'
+  && /[^ ]/.test(value) && !/[\x00-\x1f\x7f\uD800-\uDFFF]/u.test(value);
+
+export const isValidSsidLength = value => getStringByte(value) <= 32;
+
+
 // 格式化网络数据流量单位，value的初始单位应为B
 export const formatNetworkData = value => {
   const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
