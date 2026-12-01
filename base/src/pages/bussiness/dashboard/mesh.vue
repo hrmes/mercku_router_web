@@ -113,7 +113,7 @@
                   </div>
                   <div class="row-3">
                     <span class="label">{{$t('trans0300')}}: </span>
-                    <span class="value">{{selectedNodeInfo.version.current}}</span>
+                    <span class="value">{{selectedNodeVersion}}</span>
                   </div>
                   <div class="row-4">
                     <span class="label">{{$t('trans0151')}}: </span>
@@ -121,7 +121,7 @@
                   </div>
                   <div class="row-5">
                     <span class="label">{{$t('trans0201')}}: </span>
-                    <span class="value">{{formatMac(selectedNodeInfo.mac.lan) }}</span>
+                    <span class="value">{{selectedNodeMac}}</span>
                   </div>
                 </div>
                 <div class="operation">
@@ -484,6 +484,12 @@ export default {
     selectedNodeIp() {
       return this.selectedNodeInfo?.lan?.ip ?? this.selectedNodeInfo?.ip ?? '-';
     },
+    selectedNodeVersion() {
+      return this.selectedNodeInfo?.version?.current || '-';
+    },
+    selectedNodeMac() {
+      return formatMac(this.selectedNodeInfo?.mac?.lan || '-');
+    },
     selectedNodeColor() {
       let color;
       switch (this.selectedNodeInfo.color) {
@@ -676,32 +682,32 @@ export default {
     initChart() {
       const topoEl = document.getElementById('topo');
       this.chart = echarts.init(topoEl);
-      this.chart.on('click', e => {
-        const {
-          data: { sn }
-        } = e;
-        const {
-          data: {
-            itemStyle: { color }
-          }
-        } = e;
-        this.selectedSN = sn;
-        // eslint-disable-next-line prefer-destructuring
-        this.selectedNodeInfo = {
-          ...this.routers.filter(route => route.sn === sn)[0],
-          color
-        };
+      this.chart.on('click', ({ dataType, data }) => {
+        if (dataType !== 'node') return;
+        const node = this.routers.find(router => router.sn === data.sn);
+        if (!node) return;
+        this.selectedSN = node.sn;
+        this.selectedNodeInfo = node;
         this.showTable = true;
 
-        // 立即重新绘制图表，并在下一个更新周期前调整大小
-        this.chart.resize();
-        this.$nextTick(() => {
-          this.chart.resize();
-        });
+        this.$nextTick(this.resizeChart);
       });
-      window.addEventListener('resize', () => {
-        this.chart && this.chart.resize();
-      });
+      window.addEventListener('resize', this.resizeChart);
+    },
+    enableCanvasPan() {
+      const { chart } = this;
+      const series = chart.getModel()?.getSeriesByIndex(0);
+      if (!series) return;
+      // ECharts restores the graph's bounding-box check each time it renders.
+      const { _controller: controller } = chart.getViewOfSeriesModel(series);
+      controller.setPointerChecker((event, x, y) => (
+        x >= 0 && x < chart.getWidth() && y >= 0 && y < chart.getHeight()
+      ));
+    },
+    resizeChart() {
+      if (!this.chart || !this.pageActive) return;
+      this.chart.resize();
+      this.enableCanvasPan();
     },
     // 定义一个函数，用于将图表复位到原始位置
     resetChartPosition() {
@@ -712,35 +718,25 @@ export default {
           }
         ]
       });
+      this.enableCanvasPan();
     },
     drawTopo(routers) {
-      // const oldRouters = this.routers;
-
       const data = genData(routers);
 
+      this.routers = Array.isArray(routers) ? routers : [];
       data.nodes.forEach(n => {
-        this.routers = routers.map(r => {
-          if (n.sn === r.sn) {
-            this.$set(r, 'image', n.symbol.replace('image://', ''));
-            this.$set(r, 'color', n.itemStyle.color);
-          }
-          return r;
-        });
+        const router = this.routers.find(r => r.sn === n.sn);
+        this.$set(router, 'image', n.symbol.replace('image://', ''));
+        this.$set(router, 'color', n.itemStyle.color);
       });
 
-      // eslint-disable-next-line prefer-destructuring
-      this.selectedNodeInfo = this.routers.filter(
+      this.selectedNodeInfo = this.routers.find(
         node => node.sn === this.selectedSN
-      )[0];
-      // 维持设备之前的附加属性
-      // if (oldRouters.length > 0) {
-      //   oldRouters.forEach(or => {
-      //     const device = this.routers.find(nr => nr.sn === or.sn);
-      //     if (device) {
-      //       device.expand = or.expand;
-      //     }
-      //   });
-      // }
+      );
+      if (!this.selectedNodeInfo) {
+        this.showTable = false;
+        this.showMeshEditModal = false;
+      }
       const option = {
         series: [
           {
@@ -836,6 +832,7 @@ export default {
         ]
       };
       this.chart.setOption(option);
+      this.enableCanvasPan();
     },
     createIntervalTask() {
       this.getMeshNode();
@@ -850,6 +847,7 @@ export default {
       this.$http
         .getMeshNode()
         .then(res => {
+          if (!this.pageActive) return;
           const { result } = res.data;
           if (!this.chart) {
             this.initChart();
@@ -980,16 +978,14 @@ export default {
       return result;
     },
     handleTransitionEnd() {
-      // 过渡离开执行时立即重新绘制图表，并在下一个更新周期前调整大小
-      this.chart.resize();
-      this.$nextTick(() => {
-        this.chart.resize();
-      });
+      this.resizeChart();
     }
   },
   beforeDestroy() {
     this.pageActive = false;
     this.clearIntervalTask();
+    window.removeEventListener('resize', this.resizeChart);
+    this.chart?.dispose();
   }
 };
 </script>
