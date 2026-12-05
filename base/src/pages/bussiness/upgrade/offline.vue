@@ -140,6 +140,9 @@
         </div>
       </div>
     </div>
+    <upgradeProcessDialog :operation-id="operationId"
+                          :target-node="upgradeTarget"
+                          :visible.sync="operationVisible" />
   </div>
 </template>
 <script>
@@ -147,9 +150,13 @@ import { UploadStatus } from 'base/util/constant';
 import { getFileExtendName } from 'base/util/util';
 import { Products, getNodeImage } from 'base/mixins/router-model';
 import upgradeMixin from 'base/mixins/upgrade';
+import upgradeProcessDialog from './components/progress.vue';
+
+const usesBoundUpload = typeof MERCKU_UNIFIED_WEB !== 'undefined';
 
 export default {
   mixins: [Products, getNodeImage, upgradeMixin],
+  components: { upgradeProcessDialog },
   data() {
     return {
       files: [],
@@ -158,8 +165,14 @@ export default {
       UploadStatus,
       uploadStatus: UploadStatus.ready,
       cancelToken: null,
+      firmwareToken: null,
+      uploadAttempt: 0,
       packageInfo: {},
       fwInfo: {},
+      operationId: null,
+      operationVisible: false,
+      upgradeTarget: null,
+      submittingUpgrade: false,
       upgraded: false
     };
   },
@@ -252,12 +265,21 @@ export default {
       return true;
     },
     onCancel() {
-      this.cancelToken.cancel('cancel');
+      this.uploadAttempt += 1;
+      if (this.cancelToken) this.cancelToken.cancel('cancel');
+      if (this.firmwareToken) {
+        this.$http.cancelFirmwareUpload({ token: this.firmwareToken }).catch(() => {});
+        this.firmwareToken = null;
+      }
+      this.localNodes = [];
       // 增加点击删除已上传的固件后，同时将可升级信息进行隐藏
       const { uploader } = this.$refs;
       this.uploadStatus = uploader.status;
     },
     upload(files) {
+      const attempt = ++this.uploadAttempt;
+      this.firmwareToken = null;
+      this.localNodes = [];
       const formData = new FormData();
       formData.append('file', files[0]);
       const { uploader } = this.$refs;
@@ -265,6 +287,7 @@ export default {
       uploader.status = UploadStatus.uploading;
       return this.$http
         .uploadFirmware(formData, (progressEvent, token) => {
+          if (attempt !== this.uploadAttempt) return;
           this.cancelToken = token;
           const { loaded, total, lengthComputable } = progressEvent;
           if (lengthComputable) {
@@ -277,13 +300,21 @@ export default {
           }
         })
         .then(res => {
-          this.$http.getMeshNode().then(res1 => {
-            const gw = res1.data.result.filter(node => node.is_gw)[0];
+          const { token } = res.data.result;
+          if (attempt !== this.uploadAttempt) {
+            if (usesBoundUpload && token) this.$http.cancelFirmwareUpload({ token }).catch(() => {});
+            return;
+          }
+          if (usesBoundUpload && !token) throw new Error('Missing firmware upload token');
+          this.firmwareToken = usesBoundUpload ? token : null;
+          return this.$http.getMeshNode().then(res1 => {
+            if (attempt !== this.uploadAttempt) return;
+            const gw = res1.data.result.find(node => node.is_gw);
             let { nodes } = res.data.result;
             nodes = nodes
               .map(node => ({
                 ...node,
-                isGW: node.sn === gw.sn,
+                isGW: node.sn === (gw && gw.sn),
                 checked: false
               }))
               .sort((a, b) => (b.isGW ? 1 : -1)); // 将 isGW 为真的元素排在前面
@@ -301,6 +332,7 @@ export default {
           });
         })
         .catch(err => {
+          if (attempt !== this.uploadAttempt) return;
           uploader.status = UploadStatus.fail;
           this.uploadStatus = UploadStatus.fail;
           if (err.response && err.response.data && err.response.data.error) {
@@ -309,8 +341,11 @@ export default {
         });
     },
     upgrade() {
-      const nodeIds = this.localNodes.filter(n => n.checked).map(n => n.sn);
-      if (!nodeIds.length) {
+      if (this.submittingUpgrade || this.operationVisible) return;
+      const selected = this.localNodes.filter(n => n.checked);
+      const nodeIds = selected.map(n => n.sn);
+      const token = this.firmwareToken;
+      if (!nodeIds.length || (usesBoundUpload && !token)) {
         this.$toast(this.$t('trans0381'));
         return;
       }
@@ -320,22 +355,39 @@ export default {
         message: this.$t('trans0213'),
         callback: {
           ok: () => {
-            this.$http
-              .upgradeMeshNode({ node_ids: nodeIds, local: true })
-              .then(() => {})
-              .catch(err => {
-                if (err.response.data.error.code === 600402) {
-                  this.upgraded = true;
-                }
+            if (this.submittingUpgrade || this.operationVisible) return;
+            this.submittingUpgrade = true;
+            const showProgress = () => {
+              this.upgraded = true;
+              this.$upgrade({
+                ontimeout: () => {
+                  this.$router.push({ path: '/unconnect' });
+                },
+                timeout: 180,
+                progressVisible: true
               });
-            this.upgraded = true;
-            this.$upgrade({
-              ontimeout: () => {
-                this.$router.push({ path: '/unconnect' });
-              },
-              timeout: 180,
-              progressVisible: true
-            });
+            };
+            this.$http
+              .upgradeMeshNode({ node_ids: nodeIds, local: true, ...(usesBoundUpload ? { token } : {}) })
+              .then(response => {
+                if (!usesBoundUpload) return;
+                const operation = response && response.data && response.data.async;
+                if (operation) {
+                  this.upgraded = true;
+                  this.upgradeTarget = selected[0];
+                  this.operationId = operation.id;
+                  this.operationVisible = true;
+                } else {
+                  showProgress();
+                }
+              })
+              .catch(err => {
+                if (!usesBoundUpload) return;
+                const error = err.response && err.response.data && err.response.data.error;
+                this.$toast((error && error.message) || this.$t('trans0341'));
+              })
+              .finally(() => { this.submittingUpgrade = false; });
+            if (!usesBoundUpload) showProgress();
           }
         }
       });

@@ -130,6 +130,8 @@
       </m-modal-footer>
     </m-modal>
     <upgradeProcessDialog @after-close="afterCloseProgress"
+                          :operation-id="operationId"
+                          :target-node="nodeChecked && nodeChecked[0]"
                           :visible.sync="processDialogVisible" />
   </div>
 </template>
@@ -152,6 +154,8 @@ export default {
         message: ''
       },
       processDialogVisible: false,
+      operationId: null,
+      nodeChecked: [],
       showChangelogModal: false,
       changelog: ''
     };
@@ -279,7 +283,9 @@ export default {
             this.$loading.open();
             this.$http
               .upgradeMeshNode({ node_ids: nodeChecked.map(n => n.sn) })
-              .then(() => {
+              .then(response => {
+                const operation = response && response.data && response.data.async;
+                this.operationId = operation ? operation.id : null;
                 this.$loading.close();
                 this.processDialogVisible = true;
               })

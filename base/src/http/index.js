@@ -76,6 +76,7 @@ const commonMethods = {
   getAdmin: createMethod('router.config.admin.get'),
   firmwareList: createMethod('mesh.node.upgradability.get'),
   upgradeMeshNode: createMethod('mesh.node.upgrade'),
+  queryOperation: createMethod('router.operation.query'),
   getRouterMode: createMethod('router.mode.get'),
   getDeviceList: createMethod('mesh.device.get'),
   meshDeviceUpdate: createMethod('mesh.device.update'),

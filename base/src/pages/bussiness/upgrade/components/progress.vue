@@ -87,7 +87,9 @@ export default {
     visible: {
       type: Boolean,
       default: false
-    }
+    },
+    operationId: String,
+    targetNode: Object
   },
   data() {
     return {
@@ -156,9 +158,21 @@ export default {
   watch: {
     visible(nv, ov) {
       if (nv !== ov && nv === true) {
-        this.getNodeUpgrading();
+        if (this.operationId && this.targetNode) {
+          this.node = this.targetNode;
+          this.status = Statuses.downloading;
+          this.observeUpgrade(this.operationId, Date.now() + 900000);
+        } else {
+          this.getNodeUpgrading();
+        }
+      } else if (!nv) {
+        clearTimeout(this.timer);
       }
     }
+  },
+  beforeDestroy() {
+    this.pageActive = false;
+    clearTimeout(this.timer);
   },
   methods: {
     translate(...args) {
@@ -171,6 +185,25 @@ export default {
     },
     close() {
       this.$emit('update:visible', false);
+    },
+    async observeUpgrade(id, deadline) {
+      let receipt;
+      try {
+        const response = await this.$http.queryOperation({ id }, { noRedirect: true, timeout: 5000 });
+        receipt = response && response.data && response.data.result;
+      } catch (_) {
+        // The router can briefly disappear during reboot.
+      }
+      if (!this.pageActive || !this.visible || id !== this.operationId) return;
+      if (receipt && receipt.status === 'settled' && receipt.outcome === 'completed') {
+        this.status = Statuses.install_success;
+      } else if (receipt && receipt.status === 'settled' && receipt.outcome === 'failed') {
+        this.status = receipt.reason === 'outcome-unknown' ? Statuses.install_timeout : Statuses.install_fail;
+      } else if (Date.now() >= deadline) {
+        this.status = Statuses.install_timeout;
+      } else {
+        this.timer = setTimeout(() => this.observeUpgrade(id, deadline), 5000);
+      }
     },
     getNodeUpgrading() {
       this.$http.getMeshNode().then(res => {
