@@ -4,7 +4,9 @@
     <div v-if="$store.state.isMobile" class="page-header">
       {{ $t('trans0204') }}
     </div>
-    <div class="page-content">
+    <div class="page-content"
+         :aria-busy="isBlocking"
+         :inert="isBlocking ? '' : null">
       <div class="page-content__main">
         <div class="form">
           <div class="description"
@@ -61,7 +63,7 @@
               <div v-if="$store.state.isMobile" class="retitle__btn-wrap">
                 <button
                   @click="upgrade()"
-                  :disabled="submittingUpgrade || upgraded"
+                  :disabled="isBlocking || upgraded"
                   class="btn btn-small retitle__btn"
                   data-e2e="offline-upgrade-submit"
                 >
@@ -134,7 +136,7 @@
       >
         <div class="form-button__wrapper">
           <button class="btn"
-                  :disabled="submittingUpgrade || upgraded"
+                  :disabled="isBlocking || upgraded"
                   data-e2e="offline-upgrade-submit"
                   @click="upgrade()">
             {{ $t('trans0225') }}
@@ -167,6 +169,7 @@ export default {
       localNodes: [],
       UploadStatus,
       uploadStatus: UploadStatus.ready,
+      checkingFirmware: false,
       cancelToken: null,
       firmwareToken: null,
       uploadAttempt: 0,
@@ -180,6 +183,11 @@ export default {
     };
   },
   beforeRouteLeave(to, from, next) {
+    if (this.isBlocking) {
+      if (to.path.includes('/login') || to.path === '/unconnect') next();
+      else next(false);
+      return;
+    }
     if (
       this.uploadStatus === UploadStatus.success &&
       !this.upgraded &&
@@ -202,7 +210,14 @@ export default {
       next();
     }
   },
+  beforeDestroy() {
+    this.uploadAttempt += 1;
+    if (this.isBlocking) this.$loading.close();
+  },
   computed: {
+    isBlocking() {
+      return this.checkingFirmware || (usesBoundUpload && this.submittingUpgrade);
+    },
     hasUpgradablityNodes() {
       return this.localNodes.length > 0;
     },
@@ -233,10 +248,10 @@ export default {
     }
   },
   watch: {
-    submittingUpgrade(submitting) {
-      if (!usesBoundUpload) return;
-      if (submitting) {
-        this.$loading.open({ title: this.$t('operation.firmware-preparing') });
+    isBlocking(blocking) {
+      if (blocking) {
+        const key = usesBoundUpload && this.submittingUpgrade ? 'operation.firmware-preparing' : 'trans0141';
+        this.$loading.open({ title: this.$t(key) });
       } else {
         this.$loading.close();
       }
@@ -253,6 +268,7 @@ export default {
       );
     },
     check(node) {
+      if (this.isBlocking) return;
       node.checked = !node.checked;
     },
     onChange() {
@@ -278,6 +294,7 @@ export default {
       return true;
     },
     onCancel() {
+      if (this.isBlocking) return;
       this.uploadAttempt += 1;
       if (this.cancelToken) this.cancelToken.cancel('cancel');
       if (this.firmwareToken) {
@@ -290,8 +307,10 @@ export default {
       this.uploadStatus = uploader.status;
     },
     upload(files) {
+      if (this.isBlocking || this.uploadStatus === UploadStatus.uploading) return;
       const attempt = ++this.uploadAttempt;
       this.upgraded = false;
+      this.cancelToken = null;
       this.firmwareToken = null;
       this.localNodes = [];
       const formData = new FormData();
@@ -307,9 +326,7 @@ export default {
           if (lengthComputable) {
             uploader.percentage = Math.floor((loaded / total) * 100);
             if (loaded >= total) {
-              uploader.status = UploadStatus.success;
-            } else {
-              uploader.status = UploadStatus.uploading;
+              this.checkingFirmware = true;
             }
           }
         })
@@ -320,6 +337,7 @@ export default {
             return;
           }
           if (usesBoundUpload && !token) throw new Error('Missing firmware upload token');
+          this.checkingFirmware = true;
           this.firmwareToken = usesBoundUpload ? token : null;
           const identity = usesBoundUpload
             ? this.$http.getRouter(undefined, { isReconnect: true, hideToast: true }).catch(() => null)
@@ -355,6 +373,9 @@ export default {
           if (err.response && err.response.data && err.response.data.error) {
             uploader.err = this.$t(err.response.data.error.code);
           }
+        })
+        .finally(() => {
+          if (attempt === this.uploadAttempt) this.checkingFirmware = false;
         });
     },
     upgrade() {
