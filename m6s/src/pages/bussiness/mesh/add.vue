@@ -26,7 +26,7 @@
         </ul>
       </div>
       <div class="steps-container"
-           v-if="!showTips &&!showChooseType&& !isAddSuccess && !isAddFail&&!showTipsDialog">
+           v-if="!showTips && !showChooseType && !isAddSuccess && !isAddFail && !isAddUnknown && !showTipsDialog">
         <div class="step">
           <m-step :option="stepsOption"></m-step>
         </div>
@@ -79,11 +79,23 @@
             </div>
             <div class="button-container">
               <button @click="forward2step(1)"
+                      :disabled="isAdding"
                       class="btn btn-default ">{{$t('trans0057')}}</button>
               <button @click="checkAddNodeType"
+                      :disabled="isAdding"
                       class="btn">{{this.addNodeType===AddNodeType.wired?$t('trans0018'):$t('trans0055')}}</button>
             </div>
           </div>
+        </div>
+      </div>
+      <div class="tips center-wrap"
+           v-if="isAddUnknown">
+        <p class="tips__text" role="status">{{$t('operation.outcome-unknown')}}</p>
+        <div class="button-container" v-if="addOperationId">
+          <button class="btn btn-large"
+                  data-e2e="mesh-add-check-status"
+                  :disabled="isAdding"
+                  @click="checkAddOperation">{{$t('operation.check')}}</button>
         </div>
       </div>
       <div class="result-container"
@@ -226,14 +238,14 @@
   </div>
 </template>
 <script>
-import debounce from 'lodash/debounce';
 import { AddNodeType, Models } from 'base/util/constant';
 
 const PageStatus = {
   scanning: 'scanning',
   scan_finished: 'scan_finished',
   add_success: 'add_success',
-  add_fail: 'add_fail'
+  add_fail: 'add_fail',
+  add_unknown: 'add_unknown'
 };
 
 const Step = {
@@ -256,8 +268,8 @@ export default {
       },
       pageStatus: '',
       nodes: [],
-      // MT7981 opens a 120s registrar window and allows up to 60s for confirmation.
-      addTimeout: 186,
+      isAdding: false,
+      addOperationId: '',
       showHelpDialog: false,
       showTipsDialog: false,
       showWirelessMeshTipsDialog: false,
@@ -302,8 +314,8 @@ export default {
       return process.env.MODEL_CONFIG.id === Models.M6s_SFP;
     }
   },
-  created() {
-    this.addMeshNodeDebounce = debounce(this.addMeshNode, 500);
+  beforeDestroy() {
+    if (this.isAdding) this.stopAdding();
   },
   methods: {
     transText(text) {
@@ -373,41 +385,98 @@ export default {
       this.pageStatus = '';
       this.isMobile && this.scrollbarToTop();
     },
-    addMeshNode() {
-      this.$http.addMeshNode().then(() => {
-        const template = `
-                <div class="add-mesh-tip">
-                  ${this.$t('trans1003')}
-                </div>
-              `;
-        this.$loading.open({ template });
-        // 每 3 秒查询一次，覆盖 Controller 确认截止后的最后一次读回。
-        let timeout = this.addTimeout;
-        if (this.checkTimer) {
-          return;
-        }
-        this.checkTimer = setInterval(() => {
-          if (timeout < 0) {
-            this.pageStatus = PageStatus.add_fail;
-            this.$loading.close();
-            clearInterval(this.checkTimer);
-            this.checkTimer = null;
-          }
-          if (timeout % 3 === 0) {
-            this.$http.getNewMeshNodeInfo().then(res => {
-              if (res.data.result?.sn) {
-                this.$loading.close();
-                this.snAdded = res.data.result.sn;
-                this.pageStatus = PageStatus.add_success;
-                clearInterval(this.checkTimer);
-              }
-            });
-          }
-          timeout -= 1;
-        }, 1000);
-      });
+    async addMeshNode() {
+      if (this.isAdding || this.isAddUnknown) return;
+      this.startAdding();
+      let response;
+      try {
+        response = await this.$http.addMeshNode();
+      } catch (error) {
+        if (this.isAdding) this.stopAdding(PageStatus.add_fail);
+        return;
+      }
+      if (!this.isAdding) return;
+
+      const { async: operation, result } = response?.data || {};
+      const pending = response?.status === 202 || (operation?.id && operation.status !== 'settled');
+      if (pending && this.$http.waitForOperation) {
+        this.addOperationId = result?.operation_id || operation?.id || '';
+        if (this.addOperationId) this.observeAddOperation();
+        else this.stopAdding(PageStatus.add_unknown);
+        return;
+      }
+      this.waitForNewNode();
+    },
+    checkAddOperation() {
+      if (this.isAdding || !this.addOperationId) return;
+      this.startAdding();
+      this.observeAddOperation();
+    },
+    async observeAddOperation() {
+      try {
+        await this.$http.waitForOperation(this.addOperationId);
+      } catch (error) {
+        if (!this.isAdding) return;
+        const { async: operation, error: detail } = error?.response?.data || {};
+        const failed = detail?.reason === 'apply-failed' ||
+          ['not-accepted', 'rejected', 'expired'].includes(operation?.status);
+        if (failed) this.addOperationId = '';
+        this.stopAdding(failed ? PageStatus.add_fail : PageStatus.add_unknown);
+        return;
+      }
+      if (this.isAdding) this.waitForNewNode();
+    },
+    waitForNewNode() {
+      this.addOperationId = '';
+      this.pageStatus = '';
+      // MT7981 allows 120s for enrollment and up to 60s for confirmation.
+      this.checkNewNode(Date.now() + 186000);
+    },
+    async checkNewNode(deadline) {
+      this.checkTimer = null;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        this.stopAdding(PageStatus.add_fail);
+        return;
+      }
+
+      let sn;
+      try {
+        const response = await this.$http.getNewMeshNodeInfo(undefined, {
+          isReconnect: true,
+          hideToast: true,
+          timeout: Math.min(remaining, 25000)
+        });
+        sn = response.data?.result?.sn;
+      } catch (error) {
+        // A transient read failure does not establish the result of pairing.
+      }
+      if (!this.isAdding) return;
+      if (sn) {
+        this.snAdded = sn;
+        this.stopAdding(PageStatus.add_success);
+        return;
+      }
+      const delay = Math.min(3000, deadline - Date.now());
+      if (delay <= 0) {
+        this.stopAdding(PageStatus.add_fail);
+        return;
+      }
+      this.checkTimer = setTimeout(() => this.checkNewNode(deadline), delay);
+    },
+    startAdding() {
+      this.isAdding = true;
+      this.$loading.open({ title: this.$t('trans1003') });
+    },
+    stopAdding(status) {
+      clearTimeout(this.checkTimer);
+      this.checkTimer = null;
+      this.isAdding = false;
+      if (status) this.pageStatus = status;
+      this.$loading.close();
     },
     forward2step(index, status = true) {
+      if (this.isAdding) return;
       this.stepsOption.current = index;
       this.stepsOption.steps[index].success = status;
       this.isMobile && this.scrollbarToTop();
@@ -457,7 +526,7 @@ export default {
           this.isMobile && this.scrollbarToTop();
           break;
         case AddNodeType.wireless:
-          this.addMeshNodeDebounce();
+          this.addMeshNode();
           break;
         default:
           break;

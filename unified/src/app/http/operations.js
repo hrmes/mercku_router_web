@@ -5,7 +5,7 @@ const disconnect = ['mesh.config.update', 'mesh.config.wifi.update', 'mesh.guest
   'mesh.region.update', 'mesh.config.wan.net.update'];
 const handoff = ['system.reboot', 'mesh.node.reboot', 'mesh.network.reboot', 'system.reset',
   'mesh.node.reset', 'mesh.node.upgrade', 'system.firmware.upgrade', 'router.config.backup.restore',
-  'mesh.mode.update', 'mesh.apclient.update'];
+  'mesh.mode.update', 'mesh.apclient.update', 'mesh.node.add', 'mesh.node.new.info'];
 export function operationPolicy(method) {
   if (handoff.includes(method)) return 'handoff';
   return disconnect.includes(method) ? 'reconnect' : 'wait';
