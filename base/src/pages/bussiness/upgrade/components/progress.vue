@@ -8,7 +8,7 @@
         <div class="mk-upgrade-header">
           <img v-if="upgradeCompleted"
                class="mk-upgrade-header__close"
-               @click="close"
+               @click="dismiss"
                :src="require('base/assets/images/icon/ic_close_gray.png')" />
         </div>
         <div class="mk-upgrade-content">
@@ -34,7 +34,7 @@
           </div>
 
           <div class="mk-upgrade-result">
-            <div v-if="installTimeout"
+            <div v-if="installTimeout && !firmware"
                  class="mk-upgrade-result__description">
               <div class="mk-upgrade-result__title">
                 {{ translate('trans0645') }}
@@ -47,7 +47,7 @@
             <div class="mk-upgrade-result__img">
               <m-spinner color="#d6001c"
                          :size="30"
-                         v-if="status === Statuses.installing"></m-spinner>
+                         v-if="status === Statuses.installing || status === Statuses.preparing"></m-spinner>
               <m-loading :size="30"
                          v-if="status === Statuses.downloading"></m-loading>
               <img v-if="
@@ -60,7 +60,12 @@
               <img v-if="status === Statuses.install_timeout"
                    :src="require('base/assets/images/icon/ic_upgrade_hint.png')" />
             </div>
-            <div class="mk-upgrade-result__status">{{ translate(status) }}</div>
+            <div class="mk-upgrade-result__status" role="status">{{ resultText }}</div>
+            <p v-if="reloadError" role="alert">{{ $t('operation.firmware-entry-unavailable') }}</p>
+            <button v-if="reloadResult" class="btn mk-upgrade-result__continue"
+                    :disabled="reloading" @click="reload">
+              {{ translate('trans0024') }}
+            </button>
           </div>
         </div>
       </div>
@@ -68,13 +73,16 @@
   </transition>
 </template>
 <script>
+import axios from 'axios';
 import { getNodeImage } from 'base/mixins/router-model';
 import mSpinner from 'base/component/spinner/index.vue';
 import mLoading from 'base/component/loading/loading-canvas.vue';
 import { compareVersion } from 'base/util/util';
+import { getRouterWebEntry, reloadRouterWeb } from 'base/util/upgrade';
 import i18nInstance from '@/i18n';
 
 const Statuses = {
+  preparing: 'preparing',
   downloading: 'downloading',
   installing: 'installing',
   download_fail: 'download_fail',
@@ -82,13 +90,24 @@ const Statuses = {
   install_success: 'install_success',
   install_timeout: 'install_timeout'
 };
+
+function installationStatus(receipt) {
+  if (['not-accepted', 'rejected'].includes(receipt?.status)) return Statuses.install_fail;
+  if (receipt?.status === 'settled' && receipt.outcome === 'completed') return Statuses.install_success;
+  if (receipt?.status === 'settled' && receipt.outcome === 'failed' && receipt.reason !== 'outcome-unknown') {
+    return Statuses.install_fail;
+  }
+  return Statuses.install_timeout;
+}
+
 export default {
   props: {
     visible: {
       type: Boolean,
       default: false
     },
-    operationId: String,
+    firmware: Object,
+    offline: Boolean,
     targetNode: Object
   },
   data() {
@@ -106,6 +125,10 @@ export default {
       preStatus: '',
       preVersion: '',
       timer: null,
+      legacyReconnectTimer: null,
+      reloadResult: false,
+      reloading: false,
+      reloadError: false,
       pageActive: true
     };
   },
@@ -118,10 +141,16 @@ export default {
     installTimeout() {
       return this.status === Statuses.install_timeout;
     },
+    resultText() {
+      if (this.firmware && this.installTimeout) return this.$t('operation.firmware-unknown');
+      if (this.status === Statuses.preparing) return this.$t('operation.firmware-preparing');
+      return this.translate(this.status);
+    },
     title() {
       let text = '';
       switch (this.status) {
         case Statuses.downloading:
+        case Statuses.preparing:
         case Statuses.download_fail:
         case Statuses.installing:
           text = this.translate('trans0385');
@@ -137,8 +166,10 @@ export default {
       return text;
     },
     upgradeDescriptionVisible() {
+      if (this.firmware && !this.firmware.targetIncludesSelf) return false;
       return (
         this.status === Statuses.downloading ||
+        this.status === Statuses.preparing ||
         this.status === Statuses.download_fail ||
         this.status === Statuses.installing
       );
@@ -156,23 +187,19 @@ export default {
     }
   },
   watch: {
-    visible(nv, ov) {
-      if (nv !== ov && nv === true) {
-        if (this.operationId && this.targetNode) {
-          this.node = this.targetNode;
-          this.status = Statuses.downloading;
-          this.observeUpgrade(this.operationId, Date.now() + 900000);
-        } else {
-          this.getNodeUpgrading();
-        }
-      } else if (!nv) {
-        clearTimeout(this.timer);
+    visible: {
+      immediate: true,
+      handler(visible) {
+        this.stopObservation();
+        if (!visible) return;
+        if (this.firmware) this.observeUpgrade();
+        else this.getNodeUpgrading();
       }
     }
   },
   beforeDestroy() {
     this.pageActive = false;
-    clearTimeout(this.timer);
+    this.stopObservation();
   },
   methods: {
     translate(...args) {
@@ -183,30 +210,64 @@ export default {
       // parentNode.removeChild(this.$el);
       this.$emit('after-close', this.success);
     },
-    close() {
+    async reload() {
+      if (this.reloading) return;
+      this.reloading = true;
+      this.reloadError = false;
+      const probe = axios.CancelToken.source();
+      this.reloadProbe = probe;
+      try {
+        // The probe that ended observation can be stale by confirmation time.
+        const entry = await getRouterWebEntry(this.$http, {
+          cancelToken: probe.token, propagateCancel: true, timeout: 3000
+        });
+        if (!probe.token.reason) reloadRouterWeb(entry, true);
+      } catch (error) {
+        if (!probe.token.reason) this.reloadError = true;
+      } finally {
+        if (this.reloadProbe === probe) {
+          this.reloading = false;
+          this.reloadProbe = null;
+        }
+      }
+    },
+    dismiss() {
+      this.stopObservation();
       this.$emit('update:visible', false);
     },
-    async observeUpgrade(id, deadline) {
-      let receipt;
-      try {
-        const response = await this.$http.queryOperation({ id }, { noRedirect: true, timeout: 5000 });
-        receipt = response && response.data && response.data.result;
-      } catch (_) {
-        // The router can briefly disappear during reboot.
-      }
-      if (!this.pageActive || !this.visible || id !== this.operationId) return;
-      if (receipt && receipt.status === 'settled' && receipt.outcome === 'completed') {
-        this.status = Statuses.install_success;
-      } else if (receipt && receipt.status === 'settled' && receipt.outcome === 'failed') {
-        this.status = receipt.reason === 'outcome-unknown' ? Statuses.install_timeout : Statuses.install_fail;
-      } else if (Date.now() >= deadline) {
-        this.status = Statuses.install_timeout;
-      } else {
-        this.timer = setTimeout(() => this.observeUpgrade(id, deadline), 5000);
-      }
+    stopObservation() {
+      clearTimeout(this.timer);
+      clearInterval(this.legacyReconnectTimer);
+      if (this.stopFirmwareObservation) this.stopFirmwareObservation();
+      this.stopFirmwareObservation = null;
+      if (this.reloadProbe) this.reloadProbe.cancel();
+      this.reloadProbe = null;
+      this.reloading = false;
+    },
+    observeUpgrade() {
+      this.node = this.targetNode;
+      this.reloadResult = false;
+      this.reloadError = false;
+      this.status = this.offline ? Statuses.preparing : Statuses.downloading;
+      if (this.firmware.handedOff) this.status = Statuses.installing;
+      this.stopFirmwareObservation = this.$observeFirmwareUpgrade({
+        ...this.firmware,
+        onHandoff: () => { this.status = Statuses.installing; },
+        onTimeout: receipt => {
+          const query = { upgrade: '1' };
+          const status = installationStatus(receipt);
+          if (status !== Statuses.install_timeout) query.result = status;
+          this.$router.push({ path: '/unconnect', query });
+        },
+        onResult: ({ receipt, reload }) => {
+          this.status = installationStatus(receipt);
+          this.reloadResult = Boolean(reload);
+        }
+      });
     },
     getNodeUpgrading() {
       this.$http.getMeshNode().then(res => {
+        if (!this.pageActive || !this.visible) return;
         const nodes = res.data.result;
         console.log('getMeshNode');
         console.log('nodes is ', nodes);
@@ -219,7 +280,7 @@ export default {
         console.log('node is:', this.node);
         if (!this.node) {
           // 升级已经结束了，需要退出等待
-          this.close();
+          this.dismiss();
         } else {
           this.status = this.node.status;
           this.preStatus = this.node.status;
@@ -236,6 +297,7 @@ export default {
           noRedirect: true
         })
         .then(res => {
+          if (!this.pageActive || !this.visible) return;
           const nodes = res.data.result;
           if (!nodes) {
             if (this.pageActive) {
@@ -278,6 +340,7 @@ export default {
           }
         })
         .catch(err => {
+          if (!this.pageActive || !this.visible) return;
           console.log('in catch......', err);
           if (this.node.is_gw) {
             // 这种情况是gw重启了，需要定时去检查gw是否重启完成
@@ -285,12 +348,12 @@ export default {
             const interval = 5000;
             let responsed = true;
 
-            let timer = setInterval(() => {
+            this.legacyReconnectTimer = setInterval(() => {
               timeout -= interval;
               if (timeout <= 0) {
-                clearInterval(timer);
-                timer = null;
+                clearInterval(this.legacyReconnectTimer);
                 this.status = Statuses.install_timeout;
+                return;
               }
               if (responsed) {
                 responsed = false;
@@ -299,6 +362,7 @@ export default {
                     noRedirect: true
                   })
                   .then(res => {
+                    if (!this.pageActive || !this.visible) return;
                     responsed = true;
                     const node = res.data.result;
                     this.node = node;
@@ -307,8 +371,7 @@ export default {
                     } else {
                       this.status = Statuses.install_fail;
                     }
-                    clearInterval(timer);
-                    timer = null;
+                    clearInterval(this.legacyReconnectTimer);
                   })
                   .catch(() => {
                     responsed = true;
@@ -434,6 +497,9 @@ export default {
         .mk-upgrade-result__status {
           font-size: 12px;
           font-weight: bold;
+        }
+        .mk-upgrade-result__continue {
+          margin: 20px auto 0;
         }
         .mk-upgrade-result__description {
           .mk-upgrade-result__title {

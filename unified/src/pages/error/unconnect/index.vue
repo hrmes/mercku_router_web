@@ -2,34 +2,56 @@
   <div class="unconnect">
     <div class="inner">
       <img :src="require('base/assets/images/common/img_no_network.png')" />
-      <div class="text">{{tips}}</div>
+      <div class="text">{{ afterUpgrade ? $t('operation.firmware-reconnect') : tips }}</div>
+      <div v-if="afterUpgrade" class="text">{{upgradeResult}}</div>
       <button @click="tohome"
+              :disabled="connecting"
               class="btn">{{$t('trans0063')}}</button>
     </div>
   </div>
 </template>
 <script>
-import upgradeHelper from 'base/util/upgrade';
+import axios from 'axios';
+import { getRouterWebEntry, reloadRouterWeb } from 'base/util/upgrade';
 
 export default {
+  data: () => ({ connecting: false }),
+  beforeDestroy() {
+    if (this.connectionProbe) this.connectionProbe.cancel();
+  },
   methods: {
-    tohome() {
-      this.$http.getHomePage().then(result => {
-        upgradeHelper(result.data);
-        this.$http.checkLogin().then(res1 => {
-          if (res1.data.result.status) {
-            this.$http.getMeshMode().then(res3 => {
-              this.$store.commit('setMode', res3.data.result.mode);
-              this.$router.push({ path: '/dashboard' });
-            });
-          } else {
-            this.$router.push({ path: '/login' });
-          }
-        });
-      });
+    async tohome() {
+      if (this.connecting) return;
+      this.connecting = true;
+      const probe = axios.CancelToken.source();
+      this.connectionProbe = probe;
+      const options = { cancelToken: probe.token, propagateCancel: true, isReconnect: true, timeout: 5000 };
+      try {
+        const entry = await getRouterWebEntry(this.$http, options);
+        if (probe.token.reason || reloadRouterWeb(entry, this.afterUpgrade)) return;
+        const { data } = await this.$http.checkLogin(undefined, options);
+        if (data.result.status) {
+          const response = await this.$http.getMeshMode(undefined, options);
+          this.$store.commit('setMode', response.data.result.mode);
+          this.$router.push({ path: '/dashboard' });
+        } else this.$router.push({ path: '/login' });
+      } catch (error) {
+        if (!axios.isCancel(error)) this.$toast(this.$t('operation.unavailable'));
+      } finally {
+        this.connecting = false;
+        this.connectionProbe = null;
+      }
     }
   },
   computed: {
+    afterUpgrade() {
+      return this.$route.query.upgrade === '1';
+    },
+    upgradeResult() {
+      const { result } = this.$route.query;
+      return this.$t(['install_success', 'install_fail'].includes(result)
+        ? result : 'operation.firmware-unknown');
+    },
     tips() {
       const wifiName = this.$store.getters.branding.wifiName || '';
       return this.$t('trans0132').replaceAll('%s', wifiName);

@@ -130,8 +130,8 @@
       </m-modal-footer>
     </m-modal>
     <upgradeProcessDialog @after-close="afterCloseProgress"
-                          :operation-id="operationId"
-                          :target-node="nodeChecked && nodeChecked[0]"
+                          :firmware="firmwareObservation"
+                          :target-node="nodeChecked.find(node => node.isGW) || nodeChecked[0]"
                           :visible.sync="processDialogVisible" />
   </div>
 </template>
@@ -154,7 +154,8 @@ export default {
         message: ''
       },
       processDialogVisible: false,
-      operationId: null,
+      firmwareObservation: null,
+      submittingUpgrade: false,
       nodeChecked: [],
       showChangelogModal: false,
       changelog: ''
@@ -177,9 +178,9 @@ export default {
         // 升级成功
         const nodes = this.nodeChecked.filter(node => node.isGW);
         console.log(this.nodeChecked);
-        if (nodes.length) {
+        if (nodes.length && !this.firmwareObservation) {
           // 包含网关，强制刷新网页清空缓存
-          window.location.reload(true);
+          window.location.reload();
         } else {
           // 从列表中移除升级成功的节点
           this.nodeChecked.forEach(node => {
@@ -213,11 +214,15 @@ export default {
     },
     firmwareList() {
       this.$loading.open();
-      Promise.all([this.$http.firmwareList(), this.$http.getMeshNode()])
+      const identity = this.$observeFirmwareUpgrade
+        ? this.$http.getRouter(undefined, { isReconnect: true, hideToast: true }).catch(() => null)
+        : Promise.resolve(null);
+      Promise.all([this.$http.firmwareList(), this.$http.getMeshNode(), identity])
         .then(resArr => {
           this.$loading.close();
           const nodes = resArr[0].data.result;
-          const gw = resArr[1].data.result.filter(node => node.is_gw)[0];
+          const router = resArr[2]?.data.result;
+          const gw = router?.sn ? router : resArr[1].data.result.find(node => node.is_gw);
 
           this.requestResult.complete = true;
 
@@ -229,7 +234,7 @@ export default {
           let containGW = false;
           this.nodes = nodes.filter(filter).map(node => {
             let isGW = false;
-            if (node.sn === gw.sn) {
+            if (node.sn === gw?.sn) {
               isGW = true;
               containGW = true;
             }
@@ -268,6 +273,7 @@ export default {
         });
     },
     submit() {
+      if (this.submittingUpgrade || this.processDialogVisible) return;
       const nodeChecked = this.nodes.filter(n => n.checked);
       if (!nodeChecked.length) {
         this.$toast(this.$t('trans0381'));
@@ -279,15 +285,28 @@ export default {
         message: this.$t('trans0213'),
         callback: {
           ok: () => {
+            if (this.submittingUpgrade || this.processDialogVisible) return;
             this.nodeChecked = nodeChecked;
             this.$loading.open();
+            const params = { node_ids: nodeChecked.map(n => n.sn) };
+            const showProgress = firmware => {
+              this.firmwareObservation = firmware;
+              this.processDialogVisible = true;
+            };
+            if (this.$observeFirmwareUpgrade) {
+              this.submittingUpgrade = true;
+              this.submitObservedUpgrade(params, nodeChecked.some(node => node.isGW), showProgress)
+                .finally(() => {
+                  this.submittingUpgrade = false;
+                  this.$loading.close();
+                });
+              return;
+            }
             this.$http
-              .upgradeMeshNode({ node_ids: nodeChecked.map(n => n.sn) })
-              .then(response => {
-                const operation = response && response.data && response.data.async;
-                this.operationId = operation ? operation.id : null;
+              .upgradeMeshNode(params)
+              .then(() => {
                 this.$loading.close();
-                this.processDialogVisible = true;
+                showProgress(null);
               })
               .catch(() => {
                 this.$loading.close();

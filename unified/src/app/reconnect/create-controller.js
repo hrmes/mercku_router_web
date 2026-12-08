@@ -43,7 +43,7 @@ import { operationError } from '../http/operations';
  * an explicit `dispose()` call. Callers that abort the flow (e.g. on a
  * subsequent error) must call `dispose()`.
  */
-const PROBE_INTERVAL_MS = 5000;
+export const PROBE_INTERVAL_MS = 5000;
 
 function defaultScheduler() {
   return {
@@ -82,6 +82,7 @@ export function createReconnectController({
   let disposed = false;
   let generation = 0;
   let observation = null;
+  let stopCallback;
 
   function setState(next) {
     if (disposed) return;
@@ -101,13 +102,16 @@ export function createReconnectController({
     }
   }
 
-  function cleanup() {
+  function cleanup(completed = false) {
     generation += 1;
     if (observation) { observation.cancel('reconnect-ended'); observation = null; }
     clearTimer(timeoutHandle, sched.clearTimeout);
     clearTimer(delayHandle, sched.clearTimeout);
     clearTimer(probeHandle, sched.clearInterval);
     probeInFlight = false;
+    const onStop = stopCallback;
+    stopCallback = undefined;
+    if (onStop) onStop(completed);
   }
 
   function cancel() {
@@ -126,11 +130,13 @@ export function createReconnectController({
     probeInFlight = true;
     const run = generation;
     setState('probing');
-    Promise.resolve(
-      http.getRouter(undefined, { isReconnect: true })
-    )
-      .then(async () => {
+    if (opts.probe) observation = axios.CancelToken.source();
+    Promise.resolve(opts.probe
+      ? opts.probe(observation.token)
+      : http.getRouter(undefined, { isReconnect: true }))
+      .then(async (result) => {
         if (disposed || run !== generation) return;
+        if (opts.probe && !result) { probeInFlight = false; return; }
         if (opts.operation) {
           observation = axios.CancelToken.source();
           setState('confirming');
@@ -139,15 +145,15 @@ export function createReconnectController({
               timeoutMs: opts.timeoutMs });
           } catch (error) {
             if (disposed || run !== generation) return;
-            cleanup(); setState('unconfirmed');
+            cleanup(true); setState('unconfirmed');
             if (typeof opts.onError === 'function') opts.onError(error);
             return;
           }
         }
         if (disposed || run !== generation) return;
-        cleanup();
+        cleanup(true);
         setState('success');
-        if (typeof opts.onSuccess === 'function') opts.onSuccess();
+        if (typeof opts.onSuccess === 'function') opts.onSuccess(result);
       })
       .catch(() => {
         if (disposed || run !== generation) return;
@@ -181,6 +187,7 @@ export function createReconnectController({
     // is supported by the legacy code (each invocation sets up a new timer).
     cleanup();
     const run = generation;
+    stopCallback = opts.onStop;
     setState('delaying');
     probeInFlight = false;
 
@@ -195,6 +202,7 @@ export function createReconnectController({
       onTimeout,
       onError: opts.onError,
       operation: opts.operation,
+      probe: opts.probe,
       timeoutMs: timeoutSec * 1000,
     };
 
@@ -203,7 +211,7 @@ export function createReconnectController({
     timeoutHandle.value = sched.setTimeout(() => {
       if (disposed || run !== generation) return;
       const confirming = opts.operation && state === 'confirming';
-      cleanup();
+      cleanup(true);
       if (confirming) {
         setState('unconfirmed');
         if (typeof opts.onError === 'function') opts.onError(operationError(opts.operation.id));
@@ -223,6 +231,7 @@ export function createReconnectController({
       setState('probing');
       startProbing(wrapped);
     }
+    return () => { if (run === generation) cancel(); };
   }
 
   function upgrade(opts = {}) {

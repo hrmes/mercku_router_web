@@ -61,6 +61,7 @@
               <div v-if="$store.state.isMobile" class="retitle__btn-wrap">
                 <button
                   @click="upgrade()"
+                  :disabled="submittingUpgrade || upgraded"
                   class="btn btn-small retitle__btn"
                   data-e2e="offline-upgrade-submit"
                 >
@@ -133,6 +134,7 @@
       >
         <div class="form-button__wrapper">
           <button class="btn"
+                  :disabled="submittingUpgrade || upgraded"
                   data-e2e="offline-upgrade-submit"
                   @click="upgrade()">
             {{ $t('trans0225') }}
@@ -140,7 +142,8 @@
         </div>
       </div>
     </div>
-    <upgradeProcessDialog :operation-id="operationId"
+    <upgradeProcessDialog :firmware="firmwareObservation"
+                          offline
                           :target-node="upgradeTarget"
                           :visible.sync="operationVisible" />
   </div>
@@ -169,7 +172,7 @@ export default {
       uploadAttempt: 0,
       packageInfo: {},
       fwInfo: {},
-      operationId: null,
+      firmwareObservation: null,
       operationVisible: false,
       upgradeTarget: null,
       submittingUpgrade: false,
@@ -229,6 +232,16 @@ export default {
       });
     }
   },
+  watch: {
+    submittingUpgrade(submitting) {
+      if (!usesBoundUpload) return;
+      if (submitting) {
+        this.$loading.open({ title: this.$t('operation.firmware-preparing') });
+      } else {
+        this.$loading.close();
+      }
+    }
+  },
   methods: {
     transWebsite(text) {
       const branding = this.$store.getters.branding || {};
@@ -278,6 +291,7 @@ export default {
     },
     upload(files) {
       const attempt = ++this.uploadAttempt;
+      this.upgraded = false;
       this.firmwareToken = null;
       this.localNodes = [];
       const formData = new FormData();
@@ -307,9 +321,12 @@ export default {
           }
           if (usesBoundUpload && !token) throw new Error('Missing firmware upload token');
           this.firmwareToken = usesBoundUpload ? token : null;
-          return this.$http.getMeshNode().then(res1 => {
+          const identity = usesBoundUpload
+            ? this.$http.getRouter(undefined, { isReconnect: true, hideToast: true }).catch(() => null)
+            : Promise.resolve(null);
+          return Promise.all([this.$http.getMeshNode(), identity]).then(([res1, router]) => {
             if (attempt !== this.uploadAttempt) return;
-            const gw = res1.data.result.find(node => node.is_gw);
+            const gw = router?.data.result?.sn ? router.data.result : res1.data.result.find(node => node.is_gw);
             let { nodes } = res.data.result;
             nodes = nodes
               .map(node => ({
@@ -341,7 +358,7 @@ export default {
         });
     },
     upgrade() {
-      if (this.submittingUpgrade || this.operationVisible) return;
+      if (this.submittingUpgrade || this.operationVisible || this.upgraded) return;
       const selected = this.localNodes.filter(n => n.checked);
       const nodeIds = selected.map(n => n.sn);
       const token = this.firmwareToken;
@@ -355,7 +372,7 @@ export default {
         message: this.$t('trans0213'),
         callback: {
           ok: () => {
-            if (this.submittingUpgrade || this.operationVisible) return;
+            if (this.submittingUpgrade || this.operationVisible || this.upgraded) return;
             this.submittingUpgrade = true;
             const showProgress = () => {
               this.upgraded = true;
@@ -367,27 +384,20 @@ export default {
                 progressVisible: true
               });
             };
-            this.$http
-              .upgradeMeshNode({ node_ids: nodeIds, local: true, ...(usesBoundUpload ? { token } : {}) })
-              .then(response => {
-                if (!usesBoundUpload) return;
-                const operation = response && response.data && response.data.async;
-                if (operation) {
+            if (usesBoundUpload) {
+              this.submitObservedUpgrade({ node_ids: nodeIds, local: true, token },
+                selected.some(node => node.isGW), firmware => {
+                  if (!firmware) { showProgress(); return; }
                   this.upgraded = true;
                   this.upgradeTarget = selected[0];
-                  this.operationId = operation.id;
+                  this.firmwareObservation = firmware;
                   this.operationVisible = true;
-                } else {
-                  showProgress();
-                }
-              })
-              .catch(err => {
-                if (!usesBoundUpload) return;
-                const error = err.response && err.response.data && err.response.data.error;
-                this.$toast((error && error.message) || this.$t('trans0341'));
-              })
-              .finally(() => { this.submittingUpgrade = false; });
-            if (!usesBoundUpload) showProgress();
+                }).finally(() => { this.submittingUpgrade = false; });
+            } else {
+              this.$http.upgradeMeshNode({ node_ids: nodeIds, local: true })
+                .catch(() => {}).finally(() => { this.submittingUpgrade = false; });
+              showProgress();
+            }
           }
         }
       });

@@ -62,7 +62,7 @@ export default defineConfig({
         env: {
           ...envVars,
           MERCKU_OFFLINE_PREVIEW: '1',
-          VUE_APP_OFFLINE_PREVIEW: '1',
+          VUE_APP_OFFLINE_PREVIEW: envVars.VUE_APP_OFFLINE_PREVIEW ?? '1',
           UNIFIED_DEV_PORT: String(runtimePort),
           MERCKU_IDENTITY_FIXTURE: process.env.MERCKU_IDENTITY_FIXTURE || '/tmp/runtime-config-e2e.v1.json',
         },

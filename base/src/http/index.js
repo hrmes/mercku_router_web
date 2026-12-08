@@ -162,8 +162,8 @@ const commonMethods = {
 };
 
 // 获取主页
-Http.prototype.getHomePage = function getHomePage() {
-  return axios.get(`/index.html?t=${Date.now()}`);
+Http.prototype.getHomePage = function getHomePage(options) {
+  return axios.get(`/index.html?t=${Date.now()}`, options);
 };
 // Legacy builds still refresh the snapshot before downloading their static file.
 if (typeof MERCKU_UNIFIED_WEB === 'undefined') {

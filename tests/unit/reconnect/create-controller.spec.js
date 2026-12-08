@@ -697,3 +697,153 @@ describe('F1 terminal callback arbitration', () => {
     expect(scheduler.pendingCount()).to.equal(0);
   });
 });
+
+describe('custom reconnect probe', () => {
+  it('shares one deadline, aborts in-flight IO and ignores stale probes after replacement', async () => {
+    const scheduler = createFakeScheduler();
+    const probes = [];
+    const results = [];
+    let timeout = 0;
+    let stops = 0;
+    const ctrl = createReconnectController({ scheduler, behavior: behavior(), http: createMockHttp() });
+    const options = {
+      timeout: 11,
+      probe: token => new Promise(resolve => { probes.push({ token, resolve }); }),
+      onSuccess: value => results.push(value),
+      onTimeout: () => { timeout += 1; },
+      onStop: () => { stops += 1; },
+    };
+    const cancelOld = ctrl.reconnect(options);
+    scheduler.tick(5000);
+    expect(probes).to.have.length(1);
+    ctrl.reconnect(options);
+    expect(probes[0].token.reason).to.exist;
+    cancelOld();
+    probes[0].resolve('stale');
+    probes[1].resolve(null);
+    await drainMicrotasks();
+    scheduler.tick(5000);
+    expect(probes).to.have.length(3);
+    scheduler.tick(6000);
+    expect(probes[2].token.reason).to.exist;
+    probes[2].resolve('past deadline');
+    await drainMicrotasks();
+    expect(results).to.deep.equal([]);
+    expect(timeout).to.equal(1);
+    expect(scheduler.pendingCount()).to.equal(0);
+    ctrl.dispose();
+    expect(stops).to.equal(2);
+  });
+});
+
+describe('mixed firmware navigation scope', () => {
+  it('holds navigation only after a confirmed local handoff and releases it on disposal', async () => {
+    const { observeFirmwareUpgrade } = require('../../../unified/src/app/reconnect/firmware.js');
+    const scheduler = createFakeScheduler();
+    const reads = [];
+    let holds = 0;
+    let handoffs = 0;
+    const http = createMockHttp();
+    http.operations = {
+      read: async (id, { until }) => {
+        reads.push({ id, until });
+        return reads.length === 1 ? { status: 'active' } : { status: 'active', handoffRequested: true };
+      },
+    };
+    const controller = createReconnectController({ scheduler, behavior: behavior(), http });
+    const cancel = observeFirmwareUpgrade({
+      http,
+      controller,
+      holdNavigation() {
+        holds += 1;
+        return () => { holds -= 1; };
+      },
+    }, {
+      id: 'original-mixed', targetIncludesSelf: true, selfOnly: false, deadline: Date.now() + 900000,
+      onHandoff: () => { handoffs += 1; },
+    });
+    await drainMicrotasks();
+    expect(holds).to.equal(0);
+    scheduler.tick(5000);
+    await drainMicrotasks();
+    expect(holds).to.equal(1);
+    expect(handoffs).to.equal(1);
+    expect(reads).to.deep.equal([
+      { id: 'original-mixed', until: 'handoffRequested' },
+      { id: 'original-mixed', until: 'handoffRequested' },
+    ]);
+    controller.dispose();
+    cancel();
+    expect(holds).to.equal(0);
+    expect(scheduler.pendingCount()).to.equal(0);
+  });
+});
+
+describe('firmware result ownership at the deadline', () => {
+  const { observeFirmwareUpgrade } = require('../../../unified/src/app/reconnect/firmware.js');
+
+  for (const freshApi of [false, true]) {
+    it(freshApi ? 'preserves fresh API evidence while the last HTML request is unfinished'
+      : 'discards the previous positive probe while the last API request is unfinished', async () => {
+      const scheduler = createFakeScheduler();
+      const http = createMockHttp();
+      const controller = createReconnectController({ http, scheduler, behavior: behavior() });
+      const now = Date.now;
+      const results = [];
+      const timeouts = [];
+      let activeHold = 0;
+      let reads = 0;
+      let lastToken;
+      const receipt = { status: 'settled', outcome: 'completed' };
+      const unfinished = new Promise(() => {});
+      http.operations = {
+        read: (_id, { cancelToken }) => {
+          reads += 1;
+          if (freshApi) return Promise.resolve(receipt);
+          if (reads < 3) return Promise.resolve({ status: 'active' });
+          lastToken = cancelToken;
+          return unfinished;
+        },
+      };
+      http.getHomePage = ({ cancelToken }) => {
+        if (reads < 3) return Promise.resolve({ data: null });
+        lastToken = cancelToken;
+        return unfinished;
+      };
+      let stop;
+      try {
+        Date.now = scheduler.now;
+        stop = observeFirmwareUpgrade({
+          http,
+          controller,
+          holdNavigation() {
+            activeHold += 1;
+            return () => { activeHold = 0; };
+          },
+        }, {
+          id: 'self', selfOnly: true, handedOff: true, deadline: 11000,
+          onResult: outcome => results.push(outcome),
+          onTimeout: outcome => timeouts.push(outcome),
+        });
+        for (let tick = 0; tick < 2; tick += 1) {
+          await drainMicrotasks();
+          scheduler.tick(5000);
+        }
+        await drainMicrotasks();
+        expect(reads).to.equal(3);
+        scheduler.tick(1000);
+        expect(lastToken.reason).to.exist;
+        expect(scheduler.pendingCount()).to.equal(0);
+        expect(results).to.deep.equal(freshApi ? [{ receipt, reload: true }] : []);
+        expect(timeouts).to.deep.equal(freshApi ? [] : [undefined]);
+        expect(activeHold).to.equal(1);
+        stop();
+        expect(activeHold).to.equal(0);
+      } finally {
+        if (stop) stop();
+        controller.dispose();
+        Date.now = now;
+      }
+    });
+  }
+});

@@ -47,13 +47,13 @@ class UnifiedHttp extends Http {
     super();
     this.store = store;
     this.operations = createOperationTracker({
-      query: (id, cancelToken) => axios({
+      query: (id, cancelToken, until) => axios({
         url: '/app',
         method: 'post',
-        data: { method: 'router.operation.query', params: { id } },
-        timeout: 10000,
+        data: { method: 'router.operation.query', params: { id, ...(until ? { until } : {}) } },
+        timeout: until ? 4000 : 10000,
         cancelToken,
-        operationQuery: true,
+        propagateCancel: true,
         hideToast: true,
       }).then(response => response.data.result),
     });
@@ -146,8 +146,8 @@ function installCancelTokenInterceptors(store) {
         else store.commit('pushToken', { cancelToken: cancel });
       });
     }
-    if (config.operationQuery && config.cancelToken) {
-      config.cancelToken.promise.then(error => { error.operationQuery = true; });
+    if (config.propagateCancel) {
+      config.cancelToken.promise.then(error => { error.propagateCancel = true; });
     }
     return config;
   });
@@ -155,7 +155,7 @@ function installCancelTokenInterceptors(store) {
   axios.interceptors.response.use(
     (response) => response,
     (error) => {
-      if (axios.isCancel(error) && !error.operationQuery) {
+      if (axios.isCancel(error) && !error.propagateCancel) {
         // Cancelled by a route change — terminate the Promise chain without
         // surfacing an error to the page component.
         return new Promise(() => {});

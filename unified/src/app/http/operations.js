@@ -23,14 +23,15 @@ export function operationError(id, reason = 'outcome-unknown', status = 'unknown
 /** Browser observations only. Share in-flight reads, never submit/review/cancel work. */
 export function createOperationTracker({ query, intervalMs = 2000, timeoutMs = 120000 } = {}) {
   const reads = new Map();
-  function acquire(id) {
-    let entry = reads.get(id);
+  function acquire(id, until) {
+    const key = until ? `${id}:${until}` : id;
+    let entry = reads.get(key);
     if (!entry) {
       const source = axios.CancelToken.source();
       entry = { users: 0, source };
-      entry.promise = Promise.resolve().then(() => query(id, source.token));
-      reads.set(id, entry);
-      const remove = () => { if (reads.get(id) === entry) reads.delete(id); };
+      entry.promise = Promise.resolve().then(() => query(id, source.token, until));
+      reads.set(key, entry);
+      const remove = () => { if (reads.get(key) === entry) reads.delete(key); };
       entry.promise.then(remove, remove);
     }
     entry.users += 1;
@@ -38,8 +39,8 @@ export function createOperationTracker({ query, intervalMs = 2000, timeoutMs = 1
       promise: entry.promise,
       release() {
         entry.users -= 1;
-        if (!entry.users && reads.get(id) === entry) {
-          reads.delete(id);
+        if (!entry.users && reads.get(key) === entry) {
+          reads.delete(key);
           entry.source.cancel('observation-ended');
         }
       },
@@ -85,5 +86,16 @@ export function createOperationTracker({ query, intervalMs = 2000, timeoutMs = 1
       poll();
     });
   }
-  return { wait, size: () => reads.size };
+  async function read(id, { cancelToken, until } = {}) {
+    if (cancelToken) cancelToken.throwIfRequested();
+    const observation = acquire(id, until);
+    try {
+      return await (cancelToken
+        ? Promise.race([observation.promise, cancelToken.promise.then(error => { throw error; })])
+        : observation.promise);
+    } finally {
+      observation.release();
+    }
+  }
+  return { read, wait, size: () => reads.size };
 }

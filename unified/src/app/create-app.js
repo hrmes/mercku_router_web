@@ -18,6 +18,7 @@ import { UnifiedI18n } from './i18n';
 import { setCurrentI18n } from '../i18n';
 import { setCurrentStore } from '../store';
 import { createReconnectController } from './reconnect/create-controller';
+import { isUpgradeConnectionError, observeFirmwareUpgrade } from './reconnect/firmware';
 import { createRouteConfig, ROUTER_BASE } from './router/create-router';
 import { installGuards } from './router/guards';
 import { applyBranding } from './branding/apply-branding';
@@ -51,6 +52,12 @@ export function createApp(runtimeContext, overrides = {}) {
     behavior: runtimeContext.behavior,
     store,
   });
+  const firmwareNavigationHolds = new Set();
+  function holdFirmwareNavigation() {
+    const hold = {};
+    firmwareNavigationHolds.add(hold);
+    return () => firmwareNavigationHolds.delete(hold);
+  }
 
   const translate = key => i18nInstance.translate(key);
   function showOperationError(data) {
@@ -96,11 +103,14 @@ export function createApp(runtimeContext, overrides = {}) {
   http.setExHandler((err, options) => {
     const opts = options || {};
     const { response } = err;
+    if (axios.isCancel(err) || (firmwareNavigationHolds.size && isUpgradeConnectionError(err))) {
+      throw err;
+    }
     if (response) {
       const { status, data } = response;
       if (status === 401) {
-        redirectToLogin();
-        throw data;
+        if (!opts.recoverySession) redirectToLogin();
+        throw opts.firmwareSubmit || opts.recoverySession ? err : data;
       }
       const { error } = data || {};
       if (error) {
@@ -112,7 +122,7 @@ export function createApp(runtimeContext, overrides = {}) {
           router.push({ path: '/unconnect' });
         }
       }
-      throw data;
+      throw opts.firmwareSubmit ? err : data;
     }
     // A transport failure is not evidence of a wrong password.
     if (opts.data && opts.data.method === 'router.login') {
@@ -135,6 +145,10 @@ export function createApp(runtimeContext, overrides = {}) {
   Vue.prototype.$toast = toast;
   Vue.prototype.$dialog = dialog;
   Vue.prototype.$http = http;
+  Vue.prototype.$holdFirmwareNavigation = holdFirmwareNavigation;
+  Vue.prototype.$observeFirmwareUpgrade = opts => observeFirmwareUpgrade({
+    http, controller: reconnectController, holdNavigation: holdFirmwareNavigation,
+  }, opts);
   Vue.prototype.changeLanguage = i18nInstance.changeLanguage.bind(i18nInstance);
   let stopReconnectLoading = () => {};
   Vue.prototype.$reconnect = (opts = {}) => {
@@ -167,8 +181,21 @@ export function createApp(runtimeContext, overrides = {}) {
     stopReconnectLoading();
     loadingGeneration += 1;
     waiting = 0; loading.close();
-    next();
+    if (!from.matched.length && to.path === '/dashboard' && to.query['web-reconnect']) {
+      // The new document owns the session probe and dashboard initialization.
+      // Remove the navigation marker before entering the destination.
+      http.checkLogin(undefined, { isReconnect: true, recoverySession: true, hideToast: true })
+        .then(({ data }) => {
+          const session = data.result;
+          if (session.role) store.commit('setRole', session.role);
+          next({ path: session.status ? '/dashboard' : '/login', replace: true });
+        })
+        .catch(error => {
+          next({ path: error.response?.status === 401 ? '/login' : '/unconnect', replace: true });
+        });
+    } else next();
   });
+  router.afterEach(() => firmwareNavigationHolds.clear());
   installBasePageFormatters(Vue, i18nInstance);
 
   registerComponents(Vue);
@@ -194,6 +221,7 @@ export function createApp(runtimeContext, overrides = {}) {
     beforeDestroy() {
       removeViewportListener();
       reconnectController.dispose();
+      firmwareNavigationHolds.clear();
       stopReconnectLoading();
     },
     render: (h) => h(App),

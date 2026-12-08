@@ -1,5 +1,9 @@
 {
   "en-US": {
+    "firmware-preparing": "Preparing the firmware installation…",
+    "firmware-unknown": "The firmware installation result could not be confirmed.",
+    "firmware-reconnect": "Reconnect to the router’s Wi-Fi or wired network, then try again.",
+    "firmware-entry-unavailable": "The router’s web page could not be loaded. Try again.",
     "busy": "The router is busy. Please try again later.",
     "invalid-input": "Invalid settings. Please check and try again.",
     "session-expired": "Your session has expired. Please sign in again.",
@@ -12,6 +16,10 @@
     "failed": "The operation failed. Please try again later."
   },
   "zh-CN": {
+    "firmware-preparing": "正在准备安装固件…",
+    "firmware-unknown": "无法确认固件安装结果",
+    "firmware-reconnect": "请重新连接路由器的 Wi-Fi 或有线网络，然后重试。",
+    "firmware-entry-unavailable": "路由器管理页面暂时无法加载，请重试。",
     "busy": "路由器正忙，请稍后重试",
     "invalid-input": "配置参数有误，请检查后重试",
     "session-expired": "登录已过期，请重新登录",

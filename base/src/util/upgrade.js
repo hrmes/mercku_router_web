@@ -1,28 +1,35 @@
+function parseEntry(html) {
+  return new DOMParser().parseFromString(html, 'text/html');
+}
+
+function webVersion(doc) {
+  return doc.querySelector('meta[name="x-web-version-hash"]')?.getAttribute('content');
+}
+
+export async function getRouterWebEntry(http, options) {
+  const response = await http.getHomePage(options);
+  if (typeof response.data !== 'string') throw new Error('RouterWeb entry unavailable');
+  const entry = parseEntry(response.data);
+  if (!webVersion(entry) && !entry.querySelector('#web')) {
+    throw new Error('RouterWeb entry unavailable');
+  }
+  return response.data;
+}
+
+export function reloadRouterWeb(indexHtml, force = false) {
+  const oldHash = webVersion(document);
+  const newHash = indexHtml && webVersion(parseEntry(indexHtml));
+  if (force || (newHash && newHash !== oldHash)) {
+    window.location.replace(`/web/dashboard?web-reconnect=${Date.now()}`);
+    return true;
+  }
+  return false;
+}
+
 export default function upgradeHelper(indexHtml, upgrade, component) {
-  const meta = document.querySelector('meta[name="x-web-version-hash"]');
-  let oldHash = '';
-  let newHash = '';
-  if (meta) {
-    oldHash = meta.getAttribute('content');
+  const oldHash = webVersion(document);
+  if (!oldHash || webVersion(parseEntry(indexHtml)) !== oldHash) {
+    window.location.pathname = '/web/dashboard';
   }
-  const result = /<meta name="*x-web-version-hash"* content="*(\w*)"*>/g.exec(
-    indexHtml
-  );
-  if (result !== null) {
-    [, newHash] = result;
-  }
-  console.log(`old hash is: ${oldHash}`);
-  console.log(`new hash is: ${newHash}`);
-  if (!oldHash || newHash !== oldHash) {
-    console.log(
-      'the x-web-version-hash is not same, i think router has upgrade'
-    );
-    // document.write(indexHtml); document.write not works sometimes
-    window.location.pathname = '/web/dashboard'; // true means force reload
-  }
-  console.log('the x-web-version-hash is same, i think router not upgrade');
-  if (upgrade && component) {
-    // toast('当前上传的固件与路由器当前固件版本一致', 3000, 'error');
-    component.close();
-  }
+  if (upgrade && component) component.close();
 }
