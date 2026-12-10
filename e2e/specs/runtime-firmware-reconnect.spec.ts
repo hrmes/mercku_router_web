@@ -71,7 +71,10 @@ async function setup(page: Page, opts: {
       expect(params.node_ids).toEqual([target.sn]);
       if (opts.lostSubmit) return route.abort('connectionreset');
       if (opts.validate) {
-        return route.fulfill({ status: 400, json: { error: { message: 'Firmware validation failed', reason: 'invalid-input' } } });
+        return route.fulfill({ status: 422, json: {
+          async: { id, status: 'settled' },
+          error: { code: 'invalid-firmware', message: 'Firmware validation failed', reason: 'apply-failed' },
+        } });
       }
       return route.fulfill({
         status: opts.pending ? 202 : 200,
@@ -241,7 +244,8 @@ for (const reachable of [true, false]) {
 test('explicit validation rejection leaves the current document and ends observation', async ({ page }) => {
   const flow = await setup(page, { offline: true, validate: true });
   await flow.confirm();
-  await expect(page.getByText('Firmware validation failed')).toBeVisible();
+  await expect(page.getByText('Upgrade failed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Firmware validation failed')).toBeHidden();
   await expect(flow.progress).toBeHidden();
   expect(flow.observations).toEqual([]);
   expect(flow.submits()).toBe(1);

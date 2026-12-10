@@ -51,7 +51,7 @@ export default {
           // The HTTP reply was lost. Without an ID only reachability is observable.
           observe();
         } else {
-          this.$toast(data?.error?.message || this.$t('trans0296'));
+          this.$toast(this.$t('trans0296'));
         }
       } finally {
         this.firmwareSubmit = null;
