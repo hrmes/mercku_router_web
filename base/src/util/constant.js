@@ -182,6 +182,7 @@ export const ConnectionQuality = {
 export const Color = {
   good: '#00d061',
   bad: '#ff6f00',
+  unknown: '#858585',
   offline: '#b3b3b3'
 };
 export const RouterColor = {

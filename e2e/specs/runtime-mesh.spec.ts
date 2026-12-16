@@ -71,3 +71,89 @@ test('pans from empty canvas and opens a controller with optional metadata missi
   await expect(card.locator('.row-4 .value')).toHaveText(controller.ip);
   await expect(card.locator('.row-5 .value')).toHaveText('-');
 });
+
+test('shows unknown Mesh quality consistently in the graph, detail and legend', async ({ page }) => {
+  generateIdentityFixture({ modelId: 'M6A', customerId: '0001' });
+  await page.addInitScript(() => localStorage.setItem('lang', 'en-US'));
+  await page.route('**/app', route => {
+    const request = route.request();
+    if (request.method() === 'POST' && request.postDataJSON()?.method === 'mesh.node.get') {
+      return route.fulfill({
+        json: {
+          result: [
+            { ...controller, neighbors: [{ sn: agent.sn, backhaul_type: 'wireless_5g' }] },
+            { ...agent, neighbors: [{ sn: controller.sn, backhaul_type: 'wireless_5g' }] },
+            { ...agent, sn: '080000000000003', name: 'Offline Agent', status: 'offline', neighbors: [] },
+          ],
+        },
+      });
+    }
+    return route.continue();
+  });
+  const missingRssiErrors: string[] = [];
+  page.on('console', message => {
+    if (message.type() === 'error' && message.text().includes('rssi')) missingRssiErrors.push(message.text());
+  });
+
+  await openApp(page);
+  await page.locator('input[type="password"]').fill('preview');
+  await page.locator('.login-form button').click();
+  await expect(page).toHaveURL(/\/web\/dashboard$/);
+  await page.goto('/web/dashboard/mesh');
+
+  const canvas = page.locator('#topo');
+  await expect(canvas.locator('canvas').first()).toBeVisible();
+  const readGraph = () => canvas.evaluate((el, agentSn) => {
+    const vm = (el.closest('[data-e2e="dashboard-mesh-page"]') as HTMLElement & { __vue__: any }).__vue__;
+    const series = vm.chart.getOption().series[0];
+    const index = series.data.findIndex(node => node.sn === agentSn);
+    const node = series.data[index];
+    const model = vm.chart.getModel().getSeriesByIndex(0);
+    const point = vm.chart.convertToPixel({ seriesIndex: 0 }, model.getData().getItemLayout(index));
+    const rect = el.getBoundingClientRect();
+    return {
+      node,
+      offlineNode: series.data.find(item => item.originName === 'Offline Agent'),
+      lines: series.links,
+      label: vm.labelFormatter({ data: node }),
+      labelColor: series.label.rich?.unknown?.color,
+      lightText: !vm.isDarkMode,
+      x: rect.left + point[0],
+      y: rect.top + point[1],
+    };
+  }, agent.sn);
+  const setTheme = (theme: 'light' | 'dark') => canvas.evaluate((el, value) => {
+    const vm = (el.closest('[data-e2e="dashboard-mesh-page"]') as HTMLElement & { __vue__: any }).__vue__;
+    return vm.$store.commit('setTheme', value);
+  }, theme);
+
+  await setTheme('light');
+  const light = await readGraph();
+  expect(light.lines).toHaveLength(1);
+  await page.mouse.click(light.x, light.y);
+  const detail = page.locator('[data-e2e="dashboard-mesh-detail-card"]');
+  await expect(detail.locator('.connect-quality')).toHaveText('Unknown connection quality');
+  await expect(detail.locator('.card-bottom__offline-tips')).toHaveCount(0);
+
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme);
+    const graph = await readGraph();
+    expect(graph.lightText).toBe(theme === 'light');
+    expect(graph.lines).toHaveLength(1);
+    expect(graph.lines[0].lineStyle).toEqual({ color: '#858585', type: 'dotted' });
+    expect(graph.lines[0]).not.toHaveProperty('rssi');
+    expect(graph.node.itemStyle.color).toBe(graph.lines[0].lineStyle.color);
+    expect(graph.node.symbol).not.toBe(graph.offlineNode.symbol);
+    expect(graph.label).toContain('{unknown|Unknown connection quality}');
+    expect(graph.labelColor).toBe(theme === 'light' ? '#606060' : '#c2c2c2');
+    await expect(detail.locator('.connect-quality.unknown')).toHaveText('Unknown connection quality');
+    await page.locator('.legend-title .ic_connection_quality').click();
+    const legend = page.locator('.connect-quality-modal .unknown-quality');
+    await expect(legend).toBeVisible();
+    await expect(legend).toHaveText('Unknown connection quality');
+    await expect(legend.locator('.quality-line')).toHaveCSS('border-top-style', 'dotted');
+    await expect(legend.locator('.quality-line')).toHaveCSS('border-top-color', 'rgb(133, 133, 133)');
+    await page.locator('.connect-quality-modal .btn-dialog-confirm').click();
+  }
+  expect(missingRssiErrors).toEqual([]);
+});

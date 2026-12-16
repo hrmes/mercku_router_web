@@ -280,6 +280,13 @@
               </div>
             </div>
           </div>
+          <div class="unknown-quality">
+            <img :src="require('base/assets/images/topo/ic_router_offline.png')" alt="" />
+            <span class="quality-line"
+                  :style="{borderColor: unknownQualityLineColor}"
+                  aria-hidden="true"></span>
+            <span>{{unknownQuality}}</span>
+          </div>
           <div class="markdown-body"
                v-html="rssiTips"></div>
         </div>
@@ -336,11 +343,23 @@ const REPEATER_COPY = {
     savedTopology: 'Saved Mesh topology'
   }
 };
+const UNKNOWN_QUALITY = {
+  'bg-BG': 'Неизвестно качество на връзката',
+  'de-DE': 'Unbekannte Verbindungsqualität',
+  'en-US': 'Unknown connection quality',
+  'fi-FI': 'Yhteyden laatu tuntematon',
+  'fr-FR': 'Qualité de connexion inconnue',
+  'hr-HR': 'Nepoznata kvaliteta veze',
+  'sv-SE': 'Okänd anslutningskvalitet',
+  'zh-CN': '连接质量未知'
+};
+
 export default {
   mixins: [meshEditMixin, getNodeImage],
   data() {
     return {
       RouterHasModelDistinctionMap,
+      unknownQualityLineColor: Color.unknown,
       helpModalVisible: false,
       rssiModalVisible: false,
       RouterStatus,
@@ -436,6 +455,9 @@ export default {
     pageName() {
       return this.$t(this.$route.meta.text);
     },
+    unknownQuality() {
+      return UNKNOWN_QUALITY[this.$i18n.locale] || UNKNOWN_QUALITY['en-US'];
+    },
     rssiTips() {
       return marked(this.$t('trans0595'), { sanitize: true });
     },
@@ -501,6 +523,9 @@ export default {
           break;
         case Color.offline:
           color = 'offline';
+          break;
+        case Color.unknown:
+          color = 'unknown';
           break;
         default:
           break;
@@ -570,6 +595,9 @@ export default {
           break;
         case Color.offline:
           result = this.ConnectionQualityMap.offline;
+          break;
+        case Color.unknown:
+          result = this.unknownQuality;
           break;
         default:
           break;
@@ -723,11 +751,16 @@ export default {
     drawTopo(routers) {
       const data = genData(routers);
 
-      this.routers = Array.isArray(routers) ? routers : [];
-      data.nodes.forEach(n => {
-        const router = this.routers.find(r => r.sn === n.sn);
-        this.$set(router, 'image', n.symbol.replace('image://', ''));
-        this.$set(router, 'color', n.itemStyle.color);
+      const input = Array.isArray(routers) ? routers : [];
+      const nodes = new Map(data.nodes.map(node => [node.sn, node]));
+      this.routers = input.filter(router => nodes.has(router?.sn)).map(router => {
+        const node = nodes.get(router.sn);
+        return {
+          ...router,
+          stations: Array.isArray(router.stations) ? router.stations.slice() : [],
+          image: node.symbol.replace('image://', ''),
+          color: node.itemStyle.color
+        };
       });
 
       this.selectedNodeInfo = this.routers.find(
@@ -811,6 +844,12 @@ export default {
                     fontSize: 13,
                     lineHeight: 30
                   },
+                  unknown: {
+                    color: this.isDarkMode ? '#c2c2c2' : '#606060',
+                    align: 'center',
+                    fontSize: 13,
+                    lineHeight: 30
+                  },
                   offline: {
                     color: '#b3b3b3',
                     align: 'center',
@@ -825,7 +864,8 @@ export default {
             categories: [
               { name: `${this.$t('trans0193')}` },
               { name: `${this.$t('trans0196')}` },
-              { name: `${this.$t('trans0214')}` }
+              { name: `${this.$t('trans0214')}` },
+              { name: this.unknownQuality }
             ],
             lineStyle: { width: 2 }
           }
@@ -967,6 +1007,9 @@ export default {
         case Color.bad:
           result = `{stationCount|${stationsCount}}\n{${nameStyle}|${name}}\n{bad|${this.$t('trans0196')}} `;
           break;
+        case Color.unknown:
+          result = `{stationCount|${stationsCount}}\n{${nameStyle}|${name}}\n{unknown|${this.unknownQuality}}`;
+          break;
         case Color.offline:
           result = stationsCount > 0
             ? `{stationCount|${stationsCount}}\n{${nameStyle}|${name}}\n{offline|${this.$t('trans0214')}}`
@@ -1074,6 +1117,21 @@ $img_folder: '../../../../../base/src/assets/images';
       width: auto;
       height: 340px;
       overflow: auto;
+    }
+    .unknown-quality {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 20px;
+      img {
+        width: 24px;
+        height: 24px;
+      }
+      .quality-line {
+        width: 24px;
+        margin: 0 8px;
+        border-top: 2px dotted;
+      }
     }
     .examples {
       display: flex;
@@ -1372,6 +1430,9 @@ $img_folder: '../../../../../base/src/assets/images';
             }
             &.bad {
               background-image: linear-gradient(97deg, #ebb351 6%, #e16825 90%);
+            }
+            &.unknown {
+              background-color: #606060;
             }
             &.offline {
               background-image: linear-gradient(

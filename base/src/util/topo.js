@@ -57,9 +57,6 @@ import {
   RouterHasModelDistinctionMap
 } from 'base/util/constant';
 
-// 大于-70均认为优秀
-const isGood = rssi => rssi >= -65;
-
 const picModelColorMap = {
   [RouterSnAB2Model.M6]: {
     gw: picM6Gateway,
@@ -136,323 +133,146 @@ const picModelColorMap = {
   }
 };
 
-function filterValidNeighbors(neighbors) {
-  const isValidNeighbor = n => {
-    if (!Object.prototype.hasOwnProperty.call(n, 'sn')) {
-      console.error(`neighbors: ${n.sn} sn缺失`);
-      return false;
-    }
-    if (!Object.prototype.hasOwnProperty.call(n, 'rssi')) {
-      console.error(`neighbors: ${n.sn} rssi缺失`);
-      return false;
-    }
-    if (!Object.prototype.hasOwnProperty.call(n, 'backhaul_type')) {
-      console.error(`neighbors: ${n.sn} backhaul_type缺失`);
-      return false;
-    }
-    // 检查是否存在 sn 且值为字符串，长度为15，且只包含数字
-    if (typeof n.sn !== 'string' || n.sn.length !== 15 || !/^\d+$/.test(n.sn)) {
-      console.error(`neighbors: ${n.sn} sn有误`);
-      return false;
-    }
-    // 检查 backhaul_type 是否为合法值
-    const validBackhaulTypes = [
-      'wireless_2g',
-      'wireless_5g',
-      'wired',
-      'unknown'
-    ];
-    if (!validBackhaulTypes.includes(n.backhaul_type)) {
-      console.error(`neighbors: ${n.sn} backhaul_type值有误`);
-      return false;
-    }
-    // 如果所有条件都满足，说明对象结构是合法的
-    return true;
-  };
+const validBackhaulTypes = new Set(['wireless_2g', 'wireless_5g', Bands.wired, 'unknown']);
+const wiredRssi = 5555;
+const isValidSn = sn => typeof sn === 'string' && /^\d{15}$/.test(sn);
+const isValidRssi = rssi => Number.isInteger(rssi) && rssi >= -127 && rssi <= -1;
 
-  // 使用 filter 函数过滤出符合条件的对象数组
-  return neighbors.filter(n => isValidNeighbor(n));
+function collectLinks(routers) {
+  const observations = [];
+  routers.forEach((router, sn) => {
+    const neighbors = Array.isArray(router.neighbors) ? router.neighbors : [];
+    neighbors.forEach(neighbor => {
+      if (!isValidSn(neighbor?.sn) || neighbor.sn === sn ||
+          !routers.has(neighbor.sn) || !validBackhaulTypes.has(neighbor.backhaul_type)) {
+        return;
+      }
+      const { sn: peer, rssi, backhaul_type: type } = neighbor;
+      const [source, target] = sn < peer ? [sn, peer] : [peer, sn];
+      observations.push({ source, target, type, rssi });
+    });
+  });
+
+  const pairs = new Map();
+  observations.forEach(({ source, target, type, rssi }) => {
+    const key = source + target; // Both SNs have fixed length.
+    if (!pairs.has(key)) {
+      pairs.set(key, { source, target, types: new Set(), rssi: -Infinity, legacyWired: false });
+    }
+    const pair = pairs.get(key);
+    if (type !== 'unknown') pair.types.add(type);
+    if (type !== Bands.wired && isValidRssi(rssi)) pair.rssi = Math.max(pair.rssi, rssi);
+    if ((type === 'unknown' || type === Bands.wired) && rssi === wiredRssi) pair.legacyWired = true;
+  });
+
+  return Array.from(pairs.values(), ({ source, target, types, rssi, legacyWired }) => {
+    // Explicit media take precedence over the legacy sentinel. Conflicts stay unknown.
+    const [type] = types;
+    const wired = types.size === 0 ? legacyWired : types.size === 1 && type === Bands.wired;
+    const link = { source, target, wired, color: Color.unknown };
+    if (wired) {
+      link.color = Color.good;
+      if (legacyWired) link.rssi = wiredRssi;
+    } else if (types.size === 1 && rssi !== -Infinity) {
+      link.color = rssi >= -65 ? Color.good : Color.bad;
+      link.rssi = rssi;
+    }
+    return link;
+  });
 }
-// 补充关系，a-b,b-a
-function addConnection(source) {
-  return source.map(s => {
-    if (s.neighbors && Array.isArray(s.neighbors)) {
-      s.neighbors = filterValidNeighbors(s.neighbors);
-      s.neighbors.forEach(n => {
-        const rssi1 = n.rssi;
-        // 邻居节点
-        const node = source.filter(ss => ss.sn === n.sn)[0];
-        // 邻居中有该节点，但是该节点不在数据源中
-        if (!node) {
-          return;
-        }
-        const nodeSelf = node.neighbors.filter(nr => nr.sn === s.sn)[0];
 
-        // 检查rssi，取连接中较好的一个值
-        let rssi2 = rssi1;
-        let rssi;
-        if (nodeSelf) {
-          rssi2 = nodeSelf.rssi;
-          rssi = rssi1 > rssi2 ? rssi1 : rssi2;
-          n.rssi = rssi;
-        }
-
-        if (!nodeSelf) {
-          node.neighbors.push({ ...n, rssi: n.rssi, sn: s.sn });
+function reachable(adjacency, gateway, allows) {
+  const visited = new Set();
+  if (gateway) {
+    const pending = [gateway.sn];
+    visited.add(gateway.sn);
+    while (pending.length) {
+      const sn = pending.pop();
+      adjacency.get(sn).forEach(({ target, color }) => {
+        if (!visited.has(target) && allows(color)) {
+          visited.add(target);
+          pending.push(target);
         }
       });
     }
-    return s;
-  });
+  }
+  return visited;
 }
 
-// 找网关,此处认为sn为0就是网关
-function findGateway(source) {
-  return source.filter(s => s.is_gw)[0];
-}
-
-// 找绿色的节点
-function findGreenNode(root, source, visited) {
-  let green = [];
-  if (root && root.neighbors) {
-    root.neighbors.forEach(n => {
-      const node = source.find(s => s.sn === n.sn);
-      if (visited.includes(node)) {
-        return;
-      }
-      visited.push(node);
-      if (isGood(n.rssi)) {
-        green.push(node);
-        green = green.concat(findGreenNode(node, source, visited));
-      }
-    });
-  }
-  return green;
-}
-
-// 找红色节点
-function findRedNode(green, nodes) {
-  const red = [];
-  nodes.forEach(s => {
-    if (!green.includes(s)) {
-      red.push(s);
-    }
-  });
-  return red;
-}
-
-// 生成绘图需要的节点数据
-function genNodes(gateway, green, red, offline) {
-  function genNode(node, color, symbolSize = 70) {
-    const getImageConfig = (id, version) => {
-      if (picModelColorMap?.[id]?.[version]) {
-        return picModelColorMap[id][version];
-      }
-      if (picModelColorMap?.[id]) {
-        return picModelColorMap[id];
-      }
-      console.error(
-        `Model ID '${id}' Model version '${version}' is not found in picModelColorMap`
-      );
-      return picModelColorMap.default;
-    };
-
-    let symbol = 'image://';
-    const modelID = (node.model && node.model.id) || node.sn.slice(0, 2);
-    const modelVersion = node.sn.charAt(9);
-    const modelConfig = getImageConfig(modelID, modelVersion);
-
-    if (node.is_gw) {
-      symbol = `${symbol}${modelConfig.gw}`;
-    } else {
-      symbol = `${symbol}${modelConfig[color]}`;
-    }
-    const n = {
-      name: `${node.sn}${node.name}`, // 避免节点同名echarts报错不能绘图
-      originName: node.name, // 用于节点的label显示
-      sn: node.sn,
-      isGateway: node.is_gw,
-      stationsCount: node?.stations?.length || 0,
-      itemStyle: {
-        color
-      },
-      symbol,
-      symbolSize
-    };
-    return n;
-  }
-  const nodes = [];
-
-  const nodeCount = 1 + green.length + red.length + offline.length;
-  const symbolSize = [90, 70];
-  if (nodeCount >= 8) {
-    symbolSize[0] = 70;
-    symbolSize[1] = 50;
-  }
-
-  if (gateway) nodes.push(genNode(gateway, Color.good, symbolSize[0]));
-
-  // 绿点
-  green.forEach(g => {
-    nodes.push(genNode(g, Color.good, symbolSize[1]));
-  });
-
-  // 红点
-  red.forEach(r => {
-    nodes.push(genNode(r, Color.bad, symbolSize[1]));
-  });
-
-  offline.forEach(o => {
-    nodes.push(genNode(o, Color.offline, symbolSize[1]));
-  });
-
-  return nodes;
-}
-
-// 生成绘图需要的线条信息
-function genLines(gateway, green, red, nodes, fullLine) {
-  function genLine(source, target, color, neighbor) {
-    // 有线实线显示，无线虚线显示
-    if (neighbor.rssi === 5555 || neighbor?.backhaul_type === Bands.wired) {
-      return {
-        source: `${source.sn}${source.name}`,
-        target: `${target.sn}${target.name}`,
-        rssi: neighbor.rssi,
-        lineStyle: {
-          color,
-          type: 'solid'
-        }
-      };
-    }
-    return {
-      source: `${source.sn}${source.name}`,
-      target: `${target.sn}${target.name}`,
-      rssi: neighbor.rssi,
-      lineStyle: {
-        color,
-        type: 'dotted'
-      }
-    };
-  }
-
-  const drawed = [];
-  function exist(node1, node2) {
-    const temp1 = `${node1.sn}${node2.sn}`;
-    const temp2 = `${node2.sn}${node1.sn}`;
-    if (!drawed.includes(temp1) && !drawed.includes(temp2)) {
-      drawed.push(temp1);
-      drawed.push(temp2);
-      return false;
-    }
-    return true;
-  }
-
-  const lines = [];
-  if (gateway && gateway.neighbors.length) {
-    gateway.neighbors.forEach(n => {
-      const node = nodes.find(s => s.sn === n.sn);
-      if (!exist(node, gateway)) {
-        if (isGood(n.rssi)) {
-          lines.push(genLine(gateway, node, Color.good, n));
-        } else if (red.includes(node)) {
-          lines.push(genLine(gateway, node, Color.bad, n));
-        } else if (fullLine) {
-          lines.push(genLine(gateway, node, Color.bad, n));
-        }
-      }
-    });
-  }
-
-  red.forEach(r => {
-    r.neighbors.forEach(n => {
-      const node = nodes.find(s => s.sn === n.sn);
-      if (!exist(node, r)) {
-        if (isGood(n.rssi)) {
-          lines.push(genLine(r, node, Color.good, n));
-        } else {
-          lines.push(genLine(r, node, Color.bad, n));
-        }
-      }
-    });
-  });
-
-  green.forEach(r => {
-    r.neighbors.forEach(n => {
-      const node = nodes.find(s => s.sn === n.sn);
-      if (!exist(node, r)) {
-        if (isGood(n.rssi)) {
-          lines.push(genLine(r, node, Color.good, n));
-        } else if (!green.includes(node)) {
-          lines.push(genLine(r, node, Color.bad, n));
-        } else if (fullLine) {
-          lines.push(genLine(r, node, Color.bad, n));
-        }
-      }
-    });
-  });
-  return lines;
-}
-
-// 找出离线节点
-function findOfflineNode(array, offline) {
-  array = array.filter(a => {
-    if (
-      (a.status === RouterStatus.offline ||
-        a.status === RouterStatus.installing) &&
-      !a.is_gw
-    ) {
-      offline.push(a);
-      return false;
-    }
-    return true;
-  });
-  return array;
-}
-
-// 生成所有绘图数据
-function genData(array, fullLine = false) {
-  if (!Array.isArray(array) || array.length === 0) {
-    return {
-      nodes: [],
-      lines: []
-    };
-  }
-
-  if (!array[0].is_gw) {
-    // 将网关放在数组第一个，始终保证网关是绘图的起始 node
-    // eslint-disable-next-line no-nested-ternary
-    array.sort((a, b) => (a.is_gw ? -1 : b.is_gw ? 1 : 0));
-  }
-
-  let routers = JSON.parse(JSON.stringify(array));
-
-  const offline = [];
-  routers = findOfflineNode(routers, offline);
-
-  routers = addConnection(routers);
-
-  const gateway = findGateway(routers);
-  if (!gateway) {
-    return {
-      nodes: [],
-      lines: []
-    };
-  }
-
-  const visited = [gateway];
-  const green = findGreenNode(gateway, routers, visited);
-
-  const meshNodes = routers.filter(r => r.sn !== gateway.sn);
-
-  const red = findRedNode(green, meshNodes);
-
-  const nodes = genNodes(gateway, green, red, offline);
-
-  const lines = genLines(gateway, green, red, routers, fullLine);
-
+function genNode(node, color, symbolSize) {
+  const modelId = (node.model && node.model.id) || node.sn.slice(0, 2);
+  const version = node.sn.charAt(9);
+  const model = picModelColorMap[modelId]?.[version] || picModelColorMap[modelId];
+  const image = color === Color.unknown
+    ? picDefaultOffline
+    : model?.[node.is_gw ? 'gw' : color] || picModelColorMap.default[node.is_gw ? 'gw' : color];
   return {
-    nodes,
-    lines
+    name: node.sn + (node.name || node.sn), // ECharts requires unique node names.
+    originName: node.name || node.sn,
+    sn: node.sn,
+    isGateway: node.is_gw,
+    stationsCount: node.stations?.length || 0,
+    itemStyle: { color },
+    symbol: `image://${image}`,
+    symbolSize
   };
 }
+
+function genData(array, fullLine = false) {
+  const routers = new Map();
+  const offline = [];
+  const input = Array.isArray(array) ? array : [];
+  input.forEach(router => {
+    if (!isValidSn(router?.sn)) return;
+    if (!router.is_gw && [RouterStatus.offline, RouterStatus.installing].includes(router.status)) {
+      offline.push(router);
+    } else {
+      routers.set(router.sn, router);
+    }
+  });
+  const gateway = Array.from(routers.values()).find(router => router.is_gw);
+  const links = collectLinks(routers);
+  const adjacency = new Map(Array.from(routers.keys(), sn => [sn, []]));
+  links.forEach(({ source, target, color }) => {
+    adjacency.get(source).push({ target, color });
+    adjacency.get(target).push({ target: source, color });
+  });
+
+  const good = reachable(adjacency, gateway, color => color === Color.good);
+  const withoutWeak = reachable(adjacency, gateway, color => color !== Color.bad);
+  const connected = reachable(adjacency, gateway, () => true);
+  const size = routers.size + offline.length >= 8 ? 50 : 70;
+  const byColor = { [Color.good]: [], [Color.bad]: [], [Color.unknown]: [] };
+  const onlineNodes = new Map();
+  routers.forEach((router, sn) => {
+    let color = Color.unknown;
+    if (good.has(sn)) color = Color.good;
+    else if (connected.has(sn) && !withoutWeak.has(sn)) color = Color.bad;
+    const node = genNode(router, color, router === gateway ? size + 20 : size);
+    onlineNodes.set(sn, node);
+    if (router !== gateway) byColor[color].push(node);
+  });
+
+  const nodes = [
+    ...(gateway ? [onlineNodes.get(gateway.sn)] : []),
+    ...byColor[Color.good],
+    ...byColor[Color.bad],
+    ...byColor[Color.unknown],
+    ...offline.map(router => genNode(router, Color.offline, size))
+  ];
+
+  const lines = [];
+  links.forEach(({ source, target, color, rssi, wired }) => {
+    if (!fullLine && color === Color.bad && good.has(source) && good.has(target)) return;
+    lines.push({
+      source: onlineNodes.get(source).name,
+      target: onlineNodes.get(target).name,
+      ...(rssi === undefined ? {} : { rssi }),
+      lineStyle: { color, type: wired ? 'solid' : 'dotted' }
+    });
+  });
+
+  return { nodes, lines };
+}
+
 export default genData;
