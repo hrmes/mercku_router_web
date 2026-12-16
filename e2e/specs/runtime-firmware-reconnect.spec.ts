@@ -3,9 +3,13 @@ import { generateIdentityFixture } from '../fixtures/runtime-config';
 import { byE2E } from '../helpers/selectors';
 
 const id = 'e02b3422-715d-4d45-ae5a-1bbaf8baf6bd';
-const self = { sn: '110000000000001', name: 'Managed router', is_gw: false, version: { current: '1.0.0', latest: '2.0.0' } };
+const self = { sn: '110000000000001', name: 'Managed router', is_gw: false, version: { current: '3.8.0', latest: '4.0.0' } };
 const peer = { ...self, sn: '110000000000002', is_gw: true, name: 'Mesh node' };
 const result = (route: Route, receipt: object) => route.fulfill({ json: { result: receipt } });
+const runningVersion = '3.8.0-rc.1';
+const withVersion = (node: typeof self, current: string) => ({
+  ...node, status: 'online', version: { ...node.version, current },
+});
 
 async function setup(page: Page, opts: {
   offline?: boolean; child?: boolean; pending?: boolean; validate?: boolean; lostSubmit?: boolean;
@@ -26,6 +30,8 @@ async function setup(page: Page, opts: {
   let sessionChecks = 0;
   let background: number | 'refused' | undefined;
   let operation = (route: Route) => result(route, { status: 'active' });
+  let readVersion: ((route: Route) => Promise<void>) | undefined;
+  const versionReads: string[] = [];
   const observations: { id: string; until?: string }[] = [];
   const documents: string[] = [];
   page.on('request', request => {
@@ -53,10 +59,14 @@ async function setup(page: Page, opts: {
     contentType: 'text/css', body: ':root { --firmware-web-build: new; }',
   }));
   await page.route('**/firmware_upload', route => result(route, {
-    token: 'fixture-token', nodes: [target], fw_info: { model: { id: 'M11R4' }, version: '2.0.0' },
+    token: 'fixture-token', nodes: [target], fw_info: { model: { id: 'M11R4' }, version: '4.0.0' },
   }));
   await page.route('**/app', async route => {
     const { method, params } = route.request().postDataJSON();
+    if (readVersion && (method === 'router.meta.get' || method === 'mesh.node.get')) {
+      versionReads.push(method);
+      return readVersion(route);
+    }
     if (method === 'router.meta.get') {
       return apiOnline ? result(route, self) : route.abort('connectionrefused');
     }
@@ -111,6 +121,9 @@ async function setup(page: Page, opts: {
     observations,
     documents,
     progress: page.locator('.mk-upgrade'),
+    version: page.locator('.mk-upgrade-node__version'),
+    versionReads,
+    readVersion: (handler: (route: Route) => Promise<void>) => { readVersion = handler; },
     submits: () => submits,
     sessionChecks: () => sessionChecks,
     entryProbes: () => entryProbes,
@@ -144,6 +157,7 @@ test('offline 200 handoff survives network and Session errors, then loads a diff
   flow.query(route => route.abort('connectionrefused'));
   await flow.confirm();
   await expect(flow.progress.locator('.mk-upgrade-result__status')).toContainText(/install|upgrad/i);
+  await expect(flow.version).toContainText('3.8.0');
   await expect.poll(() => flow.observations.length).toBe(1);
   await flow.backgroundRequest(401);
   await flow.backgroundRequest('refused');
@@ -161,9 +175,14 @@ test('offline 200 handoff survives network and Session errors, then loads a diff
   await expect(flow.progress.getByRole('button')).toHaveCount(0);
   flow.changeWebBuild();
   flow.setSession(false);
+  flow.readVersion(route => route.request().postDataJSON().method === 'router.meta.get'
+    ? result(route, withVersion(self, runningVersion))
+    : route.fulfill({ status: 401, json: { error: { message: 'Not logged in' } } }));
   flow.query(route => result(route, { status: 'settled', outcome: 'completed' }));
   await flow.tick(6);
   await expect(flow.progress.locator('.mk-upgrade-result__status')).toContainText(/success/i);
+  await expect(flow.version.locator('span')).toHaveText(runningVersion);
+  expect(flow.versionReads).toEqual(['router.meta.get']);
   await flow.backgroundRequest(401);
   await flow.backgroundRequest('refused');
   await expect(page).toHaveURL(/\/web\/upgrade\/offline$/);
@@ -192,6 +211,7 @@ for (const outcome of ['completed', 'failed', 'outcome-unknown'] as const) {
     flow.query(route => result(route, { status: 'active', handoffRequested: true }));
     await flow.tick(2);
     await expect(flow.progress.getByRole('status')).not.toContainText('Preparing');
+    flow.readVersion(route => result(route, withVersion(self, runningVersion)));
     flow.query(route => result(route, {
       status: 'settled',
       outcome: outcome === 'completed' ? outcome : 'failed',
@@ -200,6 +220,8 @@ for (const outcome of ['completed', 'failed', 'outcome-unknown'] as const) {
     await flow.tick(3);
     const copy = { completed: /success/i, failed: /fail/i, 'outcome-unknown': /could not be confirmed/i };
     await expect(flow.progress.getByRole('status')).toContainText(copy[outcome]);
+    await expect(flow.version.locator('span')).toHaveText(outcome === 'completed' ? runningVersion : '3.8.0');
+    expect(flow.versionReads).toEqual(outcome === 'completed' ? ['router.meta.get'] : []);
     await flow.progress.getByRole('button').click();
     await expect(page).toHaveURL(/\/web\/dashboard$/);
     await expect(page.locator('meta[name="x-web-version-hash"]')).toHaveAttribute('content', hash!);
@@ -257,16 +279,75 @@ test('online peer-only upgrade preserves downloading and the management document
   const flow = await setup(page, { child: true });
   await flow.confirm();
   await expect(flow.progress.getByRole('status')).toContainText(/download/i);
+  await expect(flow.version.locator('span')).toHaveText('3.8.0');
   await expect.poll(() => flow.observations.length).toBe(1);
   expect(flow.observations[0]).toEqual({ id });
+  flow.readVersion(route => result(route, [
+    withVersion(self, '5.0.0'), withVersion(peer, runningVersion),
+  ]));
   flow.query(route => result(route, { status: 'settled', outcome: 'completed' }));
   await flow.tick(2);
   await expect(flow.progress.getByRole('status')).toContainText(/success/i);
+  await expect(flow.version.locator('span')).toHaveText(runningVersion);
+  expect(flow.versionReads).toEqual(['mesh.node.get']);
   await flow.progress.locator('.mk-upgrade-header__close').click();
   await expect(flow.progress).toBeHidden();
   await expect(page).toHaveURL(/\/web\/upgrade\/online$/);
   expect(flow.documents).toHaveLength(1);
   expect(flow.sessionChecks()).toBe(0);
+});
+
+for (const unavailable of ['session expired', 'node missing', 'cached version']) {
+  test('online peer success hides the version when ' + unavailable, async ({ page }) => {
+    const flow = await setup(page, { child: true });
+    flow.readVersion(route => {
+      if (unavailable === 'session expired') {
+        return route.fulfill({ status: 401, json: { error: { message: 'Not logged in' } } });
+      }
+      const nodes = [withVersion(self, '5.0.0')];
+      if (unavailable === 'cached version') nodes.push(withVersion(peer, '3.8.0'));
+      return result(route, nodes);
+    });
+    flow.query(route => result(route, { status: 'settled', outcome: 'completed' }));
+    const versionReply = page.waitForResponse(response => response.url().endsWith('/app') &&
+      response.request().postDataJSON()?.method === 'mesh.node.get');
+    await flow.confirm();
+    await expect(flow.progress.getByRole('status')).toContainText(/success/i);
+    const response = await versionReply;
+    expect(response.status()).toBe(unavailable === 'session expired' ? 401 : 200);
+    await response.finished();
+    expect(flow.versionReads).toEqual(['mesh.node.get']);
+    await expect(flow.version).toBeHidden();
+    await expect(flow.progress.getByRole('alert')).toHaveCount(0);
+    await expect(page).toHaveURL(/\/web\/upgrade\/online$/);
+    await flow.progress.locator('.mk-upgrade-header__close').click();
+    await expect(flow.progress).toBeHidden();
+    expect(flow.documents).toHaveLength(1);
+  });
+}
+
+test('local success can reload while its version request is pending', async ({ page }) => {
+  const flow = await setup(page, { pending: true });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  flow.readVersion(async route => {
+    await held;
+    await result(route, withVersion(self, runningVersion));
+  });
+  flow.query(route => result(route, { status: 'settled', outcome: 'completed' }));
+  await flow.confirm();
+  try {
+    await expect.poll(() => flow.versionReads).toEqual(['router.meta.get']);
+    await expect(flow.progress.getByRole('status')).toContainText(/success/i);
+    await expect(flow.version).toBeHidden();
+    const reload = flow.progress.getByRole('button');
+    await expect(reload).toBeEnabled();
+    // Complete the page navigation before the version response is released.
+    await reload.click();
+    await expect(page).toHaveURL(/\/web\/dashboard$/);
+  } finally {
+    release();
+  }
 });
 
 test('leaving and re-entering the upgrade page cancels the old query and restores ordinary disconnect handling', async ({ page }) => {

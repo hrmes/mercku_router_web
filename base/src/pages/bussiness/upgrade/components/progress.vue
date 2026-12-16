@@ -27,9 +27,9 @@
               <label class="with-colon">{{translate('trans0252')}}:</label>
               <span>{{node.sn}}</span>
             </div>
-            <div class="mk-upgrade-node__version">
+            <div v-if="!firmware || !success || runningVersion" class="mk-upgrade-node__version">
               <label class="with-colon">{{translate('trans0342')}}:</label>
-              <span>{{node.version.current}}</span>
+              <span>{{displayedVersion}}</span>
             </div>
           </div>
 
@@ -124,6 +124,7 @@ export default {
       },
       preStatus: '',
       preVersion: '',
+      runningVersion: '',
       timer: null,
       legacyReconnectTimer: null,
       reloadResult: false,
@@ -184,6 +185,9 @@ export default {
     },
     success() {
       return this.status === Statuses.install_success;
+    },
+    displayedVersion() {
+      return this.firmware && this.success ? this.runningVersion : this.node.version?.current;
     }
   },
   watch: {
@@ -240,12 +244,15 @@ export default {
       clearInterval(this.legacyReconnectTimer);
       if (this.stopFirmwareObservation) this.stopFirmwareObservation();
       this.stopFirmwareObservation = null;
+      if (this.versionProbe) this.versionProbe.cancel();
+      this.versionProbe = null;
       if (this.reloadProbe) this.reloadProbe.cancel();
       this.reloadProbe = null;
       this.reloading = false;
     },
     observeUpgrade() {
       this.node = this.targetNode;
+      this.runningVersion = '';
       this.reloadResult = false;
       this.reloadError = false;
       this.status = this.offline ? Statuses.preparing : Statuses.downloading;
@@ -262,8 +269,34 @@ export default {
         onResult: ({ receipt, reload }) => {
           this.status = installationStatus(receipt);
           this.reloadResult = Boolean(reload);
+          if (this.success) this.readRunningVersion(this.node);
         }
       });
+    },
+    async readRunningVersion(target) {
+      const probe = axios.CancelToken.source();
+      this.versionProbe = probe;
+      const options = {
+        cancelToken: probe.token, propagateCancel: true, timeout: 3000,
+        isReconnect: true, recoverySession: true, hideToast: true
+      };
+      try {
+        const { data } = target.isGW
+          ? await this.$http.getRouter(undefined, options)
+          : await this.$http.getMeshNode(undefined, options);
+        if (probe.token.reason) return;
+        const node = target.isGW ? data.result : data.result?.find(item => item.sn === target.sn);
+        if (node?.sn !== target.sn) return;
+        const version = node.version?.current;
+        // The mesh view can still carry a pre-upgrade sample after the receipt settles.
+        if (!target.isGW && (node.status !== 'online' || version === target.version?.current)) return;
+        if (typeof version === 'string' && /^v?\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version) &&
+            version !== '0.0.0') this.runningVersion = version;
+      } catch {
+        // Version readback is optional on an already-settled upgrade.
+      } finally {
+        if (this.versionProbe === probe) this.versionProbe = null;
+      }
     },
     getNodeUpgrading() {
       this.$http.getMeshNode().then(res => {
