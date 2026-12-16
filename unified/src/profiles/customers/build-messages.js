@@ -1,3 +1,4 @@
+import sshMessages from './ssh-messages.json';
 import operationMessages from './operation-messages.json';
 
 /**
@@ -13,6 +14,7 @@ export default function buildMessages(catalogues, codeMap, extra) {
 
   Object.keys(catalogues).forEach((locale) => {
     const catalogue = { ...catalogues[locale], operation: { ...operationMessages['en-US'], ...operationMessages[locale], ...catalogues[locale].operation } };
+    catalogue.ssh = { ...sshMessages['en-US'], ...sshMessages[locale], ...catalogue.ssh };
     Object.keys(aliases).forEach((key) => {
       catalogue[key] = catalogue[aliases[key]];
     });

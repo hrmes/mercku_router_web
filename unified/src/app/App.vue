@@ -15,7 +15,8 @@ export default {
       return createMenu(
         runtimeContext,
         this.$store.getters.role || '',
-        this.$store.getters.mode || ''
+        this.$store.getters.mode || '',
+        this.$store.state.sshRoot
       );
     }
   }

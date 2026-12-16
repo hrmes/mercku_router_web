@@ -115,6 +115,8 @@ const Tr069Page = () =>
   import(/* webpackChunkName: "group-advance" */ 'base/pages/bussiness/advance/tr069.vue');
 const TelnetPage = () =>
   import(/* webpackChunkName: "group-advance" */ 'base/pages/bussiness/advance/telnet.vue');
+const SshPage = () =>
+  import(/* webpackChunkName: "group-advance" */ '../../pages/advance/ssh.vue');
 const BackupPage = () =>
   import(/* webpackChunkName: "group-advance" */ 'base/pages/bussiness/advance/backup.vue');
 const FrozenConfigPage = () =>
@@ -278,6 +280,7 @@ export const routeDefinitions = [
     config: superRouterOnly(),
     requiresCustomerPolicy: 'allowTelnet',
   },
+  { name: 'ssh', path: '/advance/ssh', component: SshPage, meta: primaryMeta, config: superAllModes() },
   { name: 'backup', path: '/advance/backup', component: BackupPage, meta: primaryMeta, config: bothAllModes() },
   { name: 'frp', path: '/advance/frp', component: FrpPage, meta: primaryMeta, config: bothAllModes() },
   {

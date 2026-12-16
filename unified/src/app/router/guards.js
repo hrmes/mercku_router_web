@@ -23,6 +23,8 @@
  * cannot itself be blocked.
  */
 
+import { Role } from 'base/util/constant';
+
 export const GUARD_REDIRECT_TO = '/dashboard';
 
 function isPublicRoute(to) {
@@ -55,7 +57,7 @@ function checkMode(to, mode) {
   return Array.isArray(to.meta.mode) && to.meta.mode.includes(mode);
 }
 
-export function installGuards(router, runtimeContext, getCurrentRole, getCurrentMode) {
+export function installGuards(router, runtimeContext, getCurrentRole, getCurrentMode, sshRoot = () => false) {
   if (!router || typeof router.beforeEach !== 'function') {
     throw new TypeError('installGuards: router must have a beforeEach function');
   }
@@ -79,6 +81,10 @@ export function installGuards(router, runtimeContext, getCurrentRole, getCurrent
     const role = getCurrentRole();
     const mode = getCurrentMode();
 
+    if (to.name === 'ssh' && (role !== Role.super || !sshRoot())) {
+      next(GUARD_REDIRECT_TO);
+      return;
+    }
     if (!checkCapability(to, runtimeContext)) {
       next(GUARD_REDIRECT_TO);
       return;
@@ -91,7 +97,7 @@ export function installGuards(router, runtimeContext, getCurrentRole, getCurrent
       next(GUARD_REDIRECT_TO);
       return;
     }
-    if (!checkMode(to, mode)) {
+    if (!(to.name === 'ssh' && !mode) && !checkMode(to, mode)) {
       next(GUARD_REDIRECT_TO);
       return;
     }

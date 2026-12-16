@@ -38,6 +38,7 @@
  * @param {string} mode            current RouterMode (router | bridge | wirelessBridge)
  * @returns {Object[]} frozen filtered menu tree (same shape as menuDefinitions)
  */
+import { Role } from 'base/util/constant';
 import { menuDefinitions } from './definitions';
 
 function deepClone(value) {
@@ -81,7 +82,8 @@ function isModeCompatible(item, mode) {
  * Filter and decorate a single leaf item. Returns the decorated clone (with
  * `disabled` flag set) or null when the item should be hidden.
  */
-function filterLeaf(item, runtimeContext, role, mode) {
+function filterLeaf(item, runtimeContext, role, mode, sshRoot) {
+  if (item.name === 'ssh' && (role !== Role.super || sshRoot !== true)) return null;
   if (!isCapabilityAllowed(item, runtimeContext.effectiveCapabilities)) return null;
   if (!isCustomerPolicyAllowed(item, runtimeContext.policy)) return null;
   if (!isRoleAllowed(item, role, runtimeContext.policy)) return null;
@@ -96,7 +98,7 @@ function filterLeaf(item, runtimeContext, role, mode) {
   return clone;
 }
 
-export function createMenu(runtimeContext, role, mode) {
+export function createMenu(runtimeContext, role, mode, sshRoot = false) {
   const tree = deepClone(menuDefinitions);
 
   tree.forEach((top) => {
@@ -104,7 +106,7 @@ export function createMenu(runtimeContext, role, mode) {
 
     // Filter leaves by capability / customer policy / role.
     top.children = top.children
-      .map((leaf) => filterLeaf(leaf, runtimeContext, role, mode))
+      .map((leaf) => filterLeaf(leaf, runtimeContext, role, mode, sshRoot))
       .filter((leaf) => leaf !== null);
 
     // 2. Mark mode-incompatible items disabled (already done in filterLeaf).

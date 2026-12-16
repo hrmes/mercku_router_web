@@ -8,6 +8,9 @@ export const createMethod = (action, url = defaultUrl) => ({
   action
 });
 
+export const createRequestBody = ({ action }, params) =>
+  params ? { method: action, params } : { method: action };
+
 class Http {
   constructor() {
     this.exHandler = error => {
@@ -24,11 +27,7 @@ class Http {
   }
 
   request(config, params, axiosCfg = {}) {
-    const data = { method: config.action };
-
-    if (params) {
-      data.params = params;
-    }
+    const data = createRequestBody(config, params);
     const options = {
       ...axiosCfg,
       url: config.url,

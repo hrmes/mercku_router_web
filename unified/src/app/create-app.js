@@ -45,7 +45,7 @@ export function createApp(runtimeContext, overrides = {}) {
   const http = overrides.http || createHttp({ store });
   const i18nInstance = overrides.i18n || new UnifiedI18n(runtimeContext);
   setCurrentI18n(i18nInstance);
-  const router = overrides.router || buildRouter(runtimeContext, store);
+  const router = overrides.router || buildRouter(runtimeContext, store, http);
 
   const reconnectController = createReconnectController({
     http,
@@ -108,6 +108,10 @@ export function createApp(runtimeContext, overrides = {}) {
     }
     if (response) {
       const { status, data } = response;
+      const method = opts.data && opts.data.method;
+      if (status === 401 || (status === 403 && method && method.startsWith('router.ssh.'))) {
+        http.clearSshRoot();
+      }
       if (status === 401) {
         if (!opts.recoverySession) redirectToLogin();
         throw opts.firmwareSubmit || opts.recoverySession ? err : data;
@@ -229,14 +233,31 @@ export function createApp(runtimeContext, overrides = {}) {
   return app;
 }
 
-function buildRouter(runtimeContext, store) {
+function buildRouter(runtimeContext, store, http) {
   const routes = createRouteConfig(runtimeContext);
   const router = new VueRouter({ mode: 'history', base: ROUTER_BASE, routes });
+  // Ordinary login and a restored document share the existing session API.
+  // A direct SSH URL must finish that check before the first navigation.
+  const refreshSession = () => http.checkLogin(undefined, {
+    isReconnect: true, recoverySession: true, hideToast: true,
+  }).then(({ data }) => {
+    if (data.result.status && data.result.role) store.commit('setRole', data.result.role);
+  }).catch(() => http.clearSshRoot());
+  router.beforeEach((to, from, next) => {
+    if (!from.matched.length && to.name === 'ssh') refreshSession().then(() => next());
+    else next();
+  });
+  router.afterEach((to, from) => {
+    if (to.name === 'login') http.clearSshRoot();
+    else if (to.name !== 'ssh' && !to.query['web-reconnect'] && store.state.role === 'super' &&
+        (!from.matched.length || from.name === 'login')) refreshSession();
+  });
   installGuards(
     router,
     runtimeContext,
     () => store.state.role,
-    () => store.state.mode
+    () => store.state.mode,
+    () => store.state.sshRoot
   );
   return router;
 }

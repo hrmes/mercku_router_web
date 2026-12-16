@@ -18,7 +18,7 @@
  * impossible to test in isolation).
  */
 import axios from 'axios';
-import Http, { createMethod } from 'base/http';
+import Http, { createMethod, createRequestBody } from 'base/http';
 import { createOperationTracker, operationPolicy } from './operations';
 
 axios.defaults.timeout = 60000;
@@ -26,6 +26,8 @@ axios.defaults.timeout = 60000;
 let interceptorsInstalled = false;
 
 const unifiedMethods = {
+  getSsh: createMethod('router.ssh.get'),
+  updateSsh: createMethod('router.ssh.update'),
   cancelFirmwareUpload: createMethod('system.firmware.cancel'),
   startMeshApclientScan: createMethod('mesh.apclient.scan'),
   getMeshApclientScanList: createMethod('mesh.apclient.get'),
@@ -42,10 +44,13 @@ const unifiedMethods = {
   updateRouterFrozenConfig: createMethod('router.config.frozen.update'),
 };
 
+export const sshUpdateBody = params => createRequestBody(unifiedMethods.updateSsh, params);
+
 class UnifiedHttp extends Http {
   constructor(store) {
     super();
     this.store = store;
+    this.sessionVersion = 0;
     this.operations = createOperationTracker({
       query: (id, cancelToken, until) => axios({
         url: '/app',
@@ -95,8 +100,29 @@ class UnifiedHttp extends Http {
     }
   }
 
+  clearSshRoot() {
+    this.sessionVersion += 1;
+    this.store.commit('setSshRoot', false);
+  }
+
   async onResponse(response, options) {
     const { method } = options.data;
+    if (method === 'router.logout' || method === 'router.login') this.clearSshRoot();
+    if (method === 'router.is_login') {
+      const session = response.data.result || {};
+      if (session.status === true && session.username === 'root' &&
+          session.role === 'super' && session.session_kind === 'account') {
+        const version = ++this.sessionVersion;
+        let allowed = false;
+        try {
+          const init = await this.isinitial(undefined, {
+            hideToast: true, isReconnect: true, recoverySession: true,
+          });
+          allowed = init.data.result.status === false;
+        } catch (error) { /* No initialization proof: keep SSH hidden. */ }
+        if (version === this.sessionVersion) this.store.commit('setSshRoot', allowed);
+      } else this.clearSshRoot();
+    }
     const operation = response.data && response.data.async;
     if (!operation || method === 'router.operation.query' || operationPolicy(method) !== 'wait') {
       return response;

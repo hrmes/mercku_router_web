@@ -50,6 +50,8 @@ export function createStore() {
     state: {
       mode: readLocalStorage('mode') || '',
       role: readLocalStorage('role') || '',
+      // Live identity only: never restore a previous user's privilege from storage.
+      sshRoot: false,
       isMobile: true,
       hasTransition: true,
       isConnected: '',
@@ -108,6 +110,9 @@ export function createStore() {
       setMode(state, mode) {
         state.mode = mode;
         writeLocalStorage('mode', mode);
+      },
+      setSshRoot(state, allowed) {
+        state.sshRoot = allowed === true;
       },
       setRole(state, role) {
         state.role = role;
