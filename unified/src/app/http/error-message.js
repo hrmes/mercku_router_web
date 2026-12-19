@@ -1,5 +1,6 @@
 const reasons = ['busy', 'invalid-input', 'session-expired', 'apply-failed', 'outcome-unknown', 'unavailable'];
 export function errorMessageKey(error) {
+  if (error?.code === 'mesh-membership-active') return 'operation.mesh-membership-active';
   if (error && reasons.includes(error.reason)) return `operation.${error.reason}`;
   return !error || Number(error.code) === 109999 ? 'operation.failed' : error.code;
 }

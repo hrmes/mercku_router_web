@@ -7,6 +7,7 @@ const messages = require('../../../unified/src/profiles/customers/operation-mess
 describe('operation error reasons and translations', () => {
   it('uses a finite reason set while keeping old numeric error codes', () => {
     expect(errorMessageKey({ code: 109999, reason: 'busy' })).to.equal('operation.busy');
+    expect(errorMessageKey({ code: 'mesh-membership-active' })).to.equal('operation.mesh-membership-active');
     expect(errorMessageKey({ code: 200101 })).to.equal(200101);
     expect(errorMessageKey({ code: 109999, reason: 'private-arbitrary-code' })).to.equal('operation.failed');
     expect(isPasswordRejection({ error: { code: 300102 } })).to.equal(true);
